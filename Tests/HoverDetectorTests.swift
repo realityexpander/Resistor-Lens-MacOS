@@ -228,6 +228,7 @@ struct HoverDetectorTests {
         let state = ResultState(detection: read, crop: crop, speechSettings: settings)
         state.remeasure(upper)
         precondition(state.reading?.ohms == 4700)
+        ColorInspectionTests.run(state: state, crop: crop, samplePoint: pixel)
         precondition(state.bandRole(at: pixel) == .multiplier)
         state.setColor(.green, at: 2)
         precondition(state.entries[2].sample?.hex == rgb.hex && state.currentColors[2] == .green)

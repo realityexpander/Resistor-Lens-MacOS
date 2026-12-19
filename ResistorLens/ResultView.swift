@@ -47,6 +47,7 @@ final class ResultState: ObservableObject {
     @Published private(set) var note: String
     @Published private(set) var scanLine: ScanLine
     private var selectedCount: Int
+    let inspection = InspectionSession()
     let capturedCrop: CapturedResistorCrop?
     private let speaker = AVSpeechSynthesizer()
     private let speechSettings: AppSettings
@@ -233,7 +234,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v13 - Screen-image estimate")
+                    Text("v14 - Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -294,13 +295,18 @@ struct ResultView: View {
                             .frame(maxWidth: .infinity)
                             .background(Color(nsColor: .textBackgroundColor),
                                         in: RoundedRectangle(cornerRadius: 8))
+                            .overlay {
+                                ColorInspector(session: state.inspection,
+                                               source: .decoded(state.currentColors, settings.highContrastEdges))
+                                    .allowsHitTesting(false)
+                            }
                         if warning.shouldWarn {
                             ConfidenceBanner(warning: warning)
                         }
                         Toggle("High-contrast band edges", isOn: $settings.highContrastEdges)
                             .toggleStyle(.checkbox)
                             .font(.caption)
-                        Text("The preview uses standard colors. Compare each one with its captured sample below.")
+                        Text("Hold Option over the preview to inspect highlights and band colors.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -339,7 +345,7 @@ struct ResultView: View {
                     HStack {
                         Text("Band editor").font(.headline)
                         Spacer()
-                        Text("Sample shows the captured color. Standard follows your selection.")
+                        Text("Hold Option over Sample or Standard to inspect a color.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -349,7 +355,7 @@ struct ResultView: View {
                         let color = state.entries[index].color
 
                         HStack(spacing: 12) {
-                            BandSwatches(entry: state.entries[index])
+                            BandSwatches(entry: state.entries[index], role: role, session: state.inspection)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Band \(index + 1) · \(role.title)")
                                     .font(.subheadline.weight(.medium))
@@ -444,16 +450,20 @@ private struct ConfidenceBanner: View {
 
 private struct BandSwatches: View {
     let entry: BandEntry
+    let role: BandRole
+    let session: InspectionSession
 
     var body: some View {
         HStack(spacing: 5) {
-            chip("Sample", entry.sample?.displayColor, entry.sample?.hex ?? "No sample")
+            chip("Sample", entry.sample?.displayColor, entry.sample?.hex ?? "No sample",
+                 .sample(entry.sample, role))
             chip("Standard", entry.color == .unknown || entry.color == .none ? nil : entry.color.swatch,
-                 entry.color.rawValue)
+                 entry.color.rawValue, .standard(entry.color, role))
         }
     }
 
-    private func chip(_ title: String, _ color: Color?, _ detail: String) -> some View {
+    private func chip(_ title: String, _ color: Color?, _ detail: String,
+                      _ source: InspectionSource) -> some View {
         VStack(spacing: 3) {
             RoundedRectangle(cornerRadius: 4)
                 .fill(color ?? Color.clear)
@@ -461,9 +471,12 @@ private struct BandSwatches: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2))
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.black.opacity(0.75)))
                 .overlay { if color == nil { Text("—") } }
+                .overlay {
+                    ColorInspector(session: session, source: source)
+                        .allowsHitTesting(false)
+                }
             Text(title).font(.caption2.weight(.medium))
         }
-        .help(title + " · " + detail)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title + " " + detail)
     }

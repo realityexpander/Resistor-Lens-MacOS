@@ -86,6 +86,14 @@
 			isa = PBXBuildFile;
 			fileRef = CA2EF119CD5804A8863E2356 /* SourceCropView.swift */;
 		};
+		E3A430762ECB0C59409763B3 /* build ColorInspector.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 4AB4D22B27CA6A0FE7B5A5E5 /* ColorInspector.swift */;
+		};
+		4A13771C3F38D2509FCD4638 /* build ColorInformation.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 96511FAD47CCFBE6DD85C996 /* ColorInformation.swift */;
+		};
 		59E00215078341A68E980B81 /* build CropGeometry.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 618A382A52C349E7A85B61F8 /* CropGeometry.swift */;
@@ -190,6 +198,18 @@
 			path = SourceCropView.swift;
 			sourceTree = "<group>";
 		};
+		4AB4D22B27CA6A0FE7B5A5E5 /* file ColorInspector.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ColorInspector.swift;
+			sourceTree = "<group>";
+		};
+		96511FAD47CCFBE6DD85C996 /* file ColorInformation.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ColorInformation.swift;
+			sourceTree = "<group>";
+		};
 		618A382A52C349E7A85B61F8 /* file CropGeometry.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -251,6 +271,8 @@
 				41BE60ED147D047E922A9D11 /* ResistorCrop.swift */,
 				618A382A52C349E7A85B61F8 /* CropGeometry.swift */,
 				CA2EF119CD5804A8863E2356 /* SourceCropView.swift */,
+				4AB4D22B27CA6A0FE7B5A5E5 /* ColorInspector.swift */,
+				96511FAD47CCFBE6DD85C996 /* ColorInformation.swift */,
 				980A6F79374D5E24AA0F1597 /* ResistorCode.swift */,
 				FE60BFD0EFA6D65CA3835253 /* ResultView.swift */,
 				A714E4EA7F8048BF93AB742D /* ConfidenceWarning.swift */,
@@ -293,6 +315,8 @@
 				5DA404F148CF398BAE475BE0 /* ResistorCrop.swift in Sources */,
 				59E00215078341A68E980B81 /* CropGeometry.swift in Sources */,
 				20EDC7F6626F429FB92B97CB /* SourceCropView.swift in Sources */,
+				E3A430762ECB0C59409763B3 /* ColorInspector.swift in Sources */,
+				4A13771C3F38D2509FCD4638 /* ColorInformation.swift in Sources */,
 				C290C9FA5908DA0A6398F8C0 /* ResistorCode.swift in Sources */,
 				93C6DDDE1A891464AF511819 /* ResultView.swift in Sources */,
 				A714E4EA7F8048BF93AB742C /* ConfidenceWarning.swift in Sources */,

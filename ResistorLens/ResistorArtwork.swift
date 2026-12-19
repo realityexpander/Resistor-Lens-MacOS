@@ -90,18 +90,42 @@ private struct AxialBody: Shape {
     }
 }
 
+/// Use the same band locations for display and Option inspection.
+struct IllustrationLayout {
+    let size: CGSize
+    let width: CGFloat
+    let height: CGFloat
+    let bandWidth: CGFloat
+    let centers: [CGFloat]
+
+    init(size: CGSize, count: Int) {
+        self.size = size
+        width = min(415, size.width * 0.77)
+        height = min(108, width * 0.35)
+        let previousWidth = 1.20 * max(12, min(19, width / 19))
+        let pitch: CGFloat = count == 6 ? 0.12 : (count == 5 ? 0.14 : 0.17)
+        bandWidth = min(previousWidth * 1.30, max(1, width * pitch - 3))
+        switch count {
+        case 4: centers = [0.19, 0.36, 0.53, 0.79]
+        case 5: centers = [0.15, 0.29, 0.43, 0.57, 0.80]
+        case 6: centers = [0.13, 0.25, 0.37, 0.49, 0.69, 0.83]
+        default: centers = []
+        }
+    }
+
+    var body: CGRect {
+        CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    }
+
+    func band(at point: CGPoint) -> Int? {
+        guard AxialBody().path(in: body).contains(point) else { return nil }
+        return centers.firstIndex { abs(body.minX + width * $0 - point.x) <= bandWidth / 2 }
+    }
+}
+
 struct ResistorIllustration: View {
     let colors: [BandColor]
     let highContrastEdges: Bool
-
-    private var centers: [CGFloat] {
-        switch colors.count {
-        case 4: return [0.19, 0.36, 0.53, 0.79]
-        case 5: return [0.15, 0.29, 0.43, 0.57, 0.80]
-        case 6: return [0.13, 0.25, 0.37, 0.49, 0.69, 0.83]
-        default: return []
-        }
-    }
 
     private var ceramic: LinearGradient {
         LinearGradient(stops: [
@@ -135,11 +159,11 @@ struct ResistorIllustration: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(415, geometry.size.width * 0.77)
-            let height = min(108, width * 0.35)
-            let previousWidth = 1.20 * max(12, min(19, width / 19))
-            let pitch: CGFloat = colors.count == 6 ? 0.12 : (colors.count == 5 ? 0.14 : 0.17)
-            let bandWidth = min(previousWidth * 1.30, max(1, width * pitch - 3))
+            let layout = IllustrationLayout(size: geometry.size, count: colors.count)
+            let width = layout.width
+            let height = layout.height
+            let centers = layout.centers
+            let bandWidth = layout.bandWidth
             ZStack {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(LinearGradient(colors: [Color(white: 0.48), .white, Color(white: 0.78),

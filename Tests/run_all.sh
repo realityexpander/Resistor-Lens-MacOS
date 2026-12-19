@@ -26,10 +26,11 @@ if [ "$(uname -s)" = 'Darwin' ]; then
   swiftc -O -target "$(uname -m)-apple-macosx14.0" -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift \
     ResistorLens/CropGeometry.swift ResistorLens/ResistorCrop.swift ResistorLens/HoverDetector.swift \
     ResistorLens/ShortcutSpec.swift ResistorLens/AppSettings.swift ResistorLens/ConfidenceWarning.swift \
+    ResistorLens/ColorInformation.swift ResistorLens/ColorInspector.swift \
     ResistorLens/ResistorArtwork.swift ResistorLens/SourceCropView.swift ResistorLens/ResultView.swift \
     ResistorLens/HoverController.swift ResistorLens/ScreenCapture.swift ResistorLens/GlobalHotKey.swift \
     ResistorLens/SettingsView.swift ResistorLens/EscapeClosingPanel.swift ResistorLens/SelectionOverlay.swift \
-    Tests/HoverDetectorTests.swift -o "$WORK/hover"
+    Tests/ColorInspectionTests.swift Tests/HoverDetectorTests.swift -o "$WORK/hover"
   "$WORK/hover"
   echo '=== Production ColorBandDetector on 50 synthetic RGB scan images ==='
   swiftc -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift \

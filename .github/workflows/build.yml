@@ -16,13 +16,13 @@ jobs:
           app="$RUNNER_TEMP/products/Resistor Radar.app"
           lipo "$app/Contents/MacOS/Resistor Radar" -verify_arch arm64 x86_64
           test -s "$app/Contents/Resources/ResistorLens.icns"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "13"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "14"
           codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v13.zip"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v14.zip"
       - name: Test decoding, magnifier, hover detection and confidence
         run: bash Tests/run_all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ResistorRadar-macOS-v13
-          path: ResistorRadar-v13.zip
+          name: ResistorRadar-macOS-v14
+          path: ResistorRadar-v14.zip
           if-no-files-found: error

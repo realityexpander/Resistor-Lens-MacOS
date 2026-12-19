@@ -259,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "Resistor Radar"
         alert.informativeText = """
-        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Press F in the result window to flip the endpoints. Hold Option over the captured image to inspect a color, or Option-drag to pan.
+        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Press F in the result window to flip the endpoints. Hold Option over the captured image, decoded resistor or either band swatch to inspect a color. Option-drag the captured image to pan.
 
         Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
 
@@ -394,6 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             updateHover()
         }
         if window === resultWindow {
+            retainedResult?.inspection.stop()
             if settings.rememberResultWindow { window.saveFrame(usingName: resultFrameName) }
             resultWindow = nil
             retainedResult = nil // release the captured crop when result closes
