@@ -175,7 +175,7 @@ enum ColorBandDetector {
             let stripes = findStripes(samples, row: row)
             if stripes.count >= 2 { probes.append(stripes) }
         }
-        let candidates = align(probes)
+        let candidates = correctDimNeutrals(align(probes))
         let forced = (4...6).contains(preferredCount)
         let bands = fit(candidates, count: forced ? preferredCount : 0)
         let n = bands.count
@@ -315,6 +315,47 @@ enum ColorBandDetector {
         return nearest
     }
 
+    // A dim silver stripe can have the same brightness as nominal gray.
+    // Infer a shared exposure only if a neutral black stripe and colored ink
+    // independently support it. Never brighten an isolated gray sample.
+    private static func correctDimNeutrals(_ candidates: [Candidate]) -> [Candidate] {
+        guard let black = references.first(where: { $0.0 == .black })?.1,
+              let dark = candidates.first(where: { $0.band.color == .black })?.band.sample,
+              max(dark.r, dark.g, dark.b) - min(dark.r, dark.g, dark.b) <= 4 else { return candidates }
+        let blackLevel = (dark.r + dark.g + dark.b) / (black.r + black.g + black.b)
+        guard (0.55...0.95).contains(blackLevel) else { return candidates }
+        var levels: [Double] = []
+        for candidate in candidates {
+            guard let sample = candidate.band.sample,
+                  let reference = references.first(where: { $0.0 == candidate.band.color })?.1,
+                  max(reference.r, reference.g, reference.b) - min(reference.r, reference.g, reference.b) > 70
+            else { continue }
+            let level = (sample.r + sample.g + sample.b) / (reference.r + reference.g + reference.b)
+            guard abs(level - blackLevel) < 0.08,
+                  abs(sample.r - level * reference.r) < 12,
+                  abs(sample.g - level * reference.g) < 12,
+                  abs(sample.b - level * reference.b) < 12 else { continue }
+            levels.append(level)
+        }
+        guard !levels.isEmpty else { return candidates }
+        let exposure = levels.sorted()[levels.count / 2]
+        return candidates.map { candidate in
+            let band = candidate.band
+            guard band.color == .gray || band.color == .silver, let rgb = band.sample,
+                  max(rgb.r, rgb.g, rgb.b) - min(rgb.r, rgb.g, rgb.b) < 12 else { return candidate }
+            let corrected = RGB(r: min(255, rgb.r / exposure), g: min(255, rgb.g / exposure),
+                                b: min(255, rgb.b / exposure))
+            let match = nearest(to: corrected.lab)
+            guard match.distance < 10, match.color != band.color,
+                  match.color == .silver || match.color == .white else { return candidate }
+            // Report the original measured sample, with a review flag for the inference.
+            let adjusted = BandEstimate(color: match.color, confidencePercent: min(55, band.confidencePercent),
+                                        sample: rgb, fraction: band.fraction)
+            return Candidate(band: adjusted, center: candidate.center, width: candidate.width,
+                             quality: candidate.quality)
+        }
+    }
+
     // Try whole layouts, with a separate score for each orientation. A pale
     // metallic stripe may be much closer to tan ceramic than to a flat gold
     // swatch. Require a separated tolerance position and warm ink for that cue.
@@ -328,7 +369,9 @@ enum ColorBandDetector {
         let end = bands[tolerance]
         if separated, let sample = end.sample, sample.r > 155,
            (12...65).contains(sample.r - sample.g), sample.g - sample.b > 15,
-           sample.r - sample.b < 100, end.color != .gold, end.confidencePercent < 75 {
+           sample.r - sample.b < 100, end.color != .gold, end.confidencePercent < 75,
+           let gold = referenceLabs.first(where: { $0.0 == .gold })?.1,
+           sample.lab.distance(to: gold) <= nearest(to: sample.lab).distance + 8 {
             bands[tolerance] = BandEstimate(color: .gold, confidencePercent: min(50, end.confidencePercent),
                                             sample: sample, fraction: end.fraction)
         }

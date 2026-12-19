@@ -78,7 +78,7 @@ struct DetectorCorpusTests {
         }
         if corpus.datasetType.lowercased().contains("synthetic") {
             if corpus.cases.count == 50 {
-                precondition(correctCounts == 50 && audit.exactScans >= 43, "Manual detector regression")
+                precondition(correctCounts == 50 && audit.exactScans >= 47, "Manual detector regression")
             }
             print("NOTE: synthetic-only results cannot establish real-photo recognition accuracy.")
         }

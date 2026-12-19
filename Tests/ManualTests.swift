@@ -70,6 +70,7 @@ enum ManualTests {
         let model = ResultState(detection: forced, crop: report, preferredBandCount: 6, speechSettings: settings)
         model.remeasure(center)
         check(model.reading == nil && model.entries[5].confidencePercent == nil)
+        check(model.issue(in: .forward).contains("Found 4 of 6 bands"))
         model.selectCount(0)
         check(model.bandCount == 4 && model.currentColors == expected && model.activeDirection == .backward)
         let gold = CGPoint(x: 39, y: 220)

@@ -221,9 +221,16 @@ final class ResultState: ObservableObject {
     var displayColors: [BandColor] { colors(in: activeDirection) }
     var reading: ResistorReading? { reading(in: activeDirection) }
 
+    var detectedCount: Int { entries.prefix(bandCount).filter { $0.fraction != nil }.count }
+
     func issue(in direction: ReadingDirection) -> String {
         let colors = colors(in: direction)
-        if colors.contains(.unknown) { return "Choose the uncertain colors below" }
+        if colors.contains(.unknown) {
+            if selectedCount > detectedCount && detectedCount >= 4 {
+                return "Found \(detectedCount) of \(selectedCount) bands. Try Auto."
+            }
+            return "Choose the uncertain colors below"
+        }
         for (index, color) in colors.enumerated() {
             let role = BandRole.at(index, total: bandCount)
             if index == 0 && (color.digit ?? 0) == 0 {
@@ -392,7 +399,7 @@ struct ResultView: View {
                 }
 
                 Picker("Number of bands", selection: Binding(get: { state.selectedCount }, set: state.selectCount)) {
-                    Text(state.selectedCount == 0 ? "Auto · \(state.entries.prefix(state.bandCount).filter { $0.fraction != nil }.count) found" : "Auto").tag(0)
+                    Text(state.selectedCount == 0 ? "Auto · \(state.detectedCount) found" : "Auto").tag(0)
                     Text("4 bands").tag(4)
                     Text("5 bands").tag(5)
                     Text("6 bands").tag(6)
