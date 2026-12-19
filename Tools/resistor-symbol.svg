@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+ <defs>
+   <linearGradient id="face" x1="0" y1="0" x2="0.28" y2="1">
+     <stop stop-color="#339df5"/><stop offset="0.43" stop-color="#1161bd"/><stop offset="1" stop-color="#06316d"/>
+   </linearGradient>
+   <linearGradient id="wire" x1="0" y1="0" x2="0" y2="1">
+     <stop stop-color="#fffbd1"/><stop offset="0.4" stop-color="#ffe866"/><stop offset="1" stop-color="#ffc326"/>
+   </linearGradient>
+   <path id="zigzag" d="M 171,512 H 270 L 310,379 391,645 472,379 552,645 633,379 714,645 754,512 H 853" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+ </defs>
+ <rect x="98" y="111" width="828" height="828" rx="187" fill="#061224" opacity="0.13"/>
+ <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#face)" stroke="#103766" stroke-width="5"/>
+ <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#ffffff" stroke-width="5" opacity="0.3"/>
+ <use href="#zigzag" stroke="#092649" stroke-width="58" transform="translate(0 8)" opacity=".65"/>
+ <use href="#zigzag" stroke="url(#wire)" stroke-width="50"/>
+</svg>
