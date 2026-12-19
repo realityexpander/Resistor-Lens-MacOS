@@ -1,0 +1,132 @@
+import AppKit
+import SwiftUI
+
+enum SchematicIcon {
+    /// A monochrome template lets the system invert the mark in a selected menu.
+    static let menu: NSImage = {
+        let image = NSImage(size: NSSize(width: 28, height: 16), flipped: false) { _ in
+            let line = NSBezierPath()
+            line.move(to: CGPoint(x: 1, y: 8))
+            for (x, y) in [(5,8), (6.5,13), (9.5,3), (12.5,13), (15.5,3),
+                           (18.5,13), (21.5,3), (23,8), (27,8)] as [(CGFloat, CGFloat)] {
+                line.line(to: CGPoint(x: x, y: y))
+            }
+            line.lineWidth = 1.85
+            line.lineCapStyle = .round
+            line.lineJoinStyle = .round
+            NSColor.black.setStroke()
+            line.stroke()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Resistor Lens"
+        return image
+    }()
+}
+
+/// The end caps rise above the narrower ceramic waist. All pigment and
+/// reflections share the same clipping path, including on the two shoulders.
+private struct AxialBody: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        var path = Path()
+        path.move(to: point(0, 0.5))
+        path.addCurve(to: point(0.18, 0), control1: point(0, 0.22), control2: point(0.08, 0))
+        path.addCurve(to: point(0.32, 0.085), control1: point(0.24, 0), control2: point(0.26, 0.085))
+        path.addLine(to: point(0.68, 0.085))
+        path.addCurve(to: point(0.82, 0), control1: point(0.74, 0.085), control2: point(0.76, 0))
+        path.addCurve(to: point(1, 0.5), control1: point(0.92, 0), control2: point(1, 0.22))
+        path.addCurve(to: point(0.82, 1), control1: point(1, 0.78), control2: point(0.92, 1))
+        path.addCurve(to: point(0.68, 0.915), control1: point(0.76, 1), control2: point(0.74, 0.915))
+        path.addLine(to: point(0.32, 0.915))
+        path.addCurve(to: point(0.18, 1), control1: point(0.26, 0.915), control2: point(0.24, 1))
+        path.addCurve(to: point(0, 0.5), control1: point(0.08, 1), control2: point(0, 0.78))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct ResistorIllustration: View {
+    let colors: [BandColor]
+    let highContrastEdges: Bool
+
+    private var centers: [CGFloat] {
+        switch colors.count {
+        case 4: return [0.19, 0.36, 0.53, 0.79]
+        case 5: return [0.15, 0.29, 0.43, 0.57, 0.80]
+        case 6: return [0.13, 0.25, 0.37, 0.49, 0.69, 0.83]
+        default: return []
+        }
+    }
+
+    private var ceramic: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: Color(red: 0.28, green: 0.46, blue: 0.57), location: 0),
+            .init(color: Color(red: 0.51, green: 0.72, blue: 0.85), location: 0.18),
+            .init(color: Color(red: 0.82, green: 0.94, blue: 1.00), location: 0.35),
+            .init(color: Color(red: 0.50, green: 0.71, blue: 0.83), location: 0.48),
+            .init(color: Color(red: 0.32, green: 0.48, blue: 0.57), location: 0.76),
+            .init(color: Color(red: 0.17, green: 0.27, blue: 0.36), location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+    }
+
+    private func band(_ color: BandColor) -> some View {
+        Rectangle()
+            .fill(color.swatch)
+            .overlay {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.20), location: 0),
+                    .init(color: .white.opacity(0.16), location: 0.35),
+                    .init(color: .clear, location: 0.50),
+                    .init(color: .black.opacity(0.32), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+            .overlay {
+                Rectangle().strokeBorder(.black.opacity(0.8), lineWidth: 1)
+                if highContrastEdges {
+                    Rectangle().strokeBorder(.white, lineWidth: 1.5).padding(.horizontal, 1)
+                }
+            }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(415, geometry.size.width * 0.77)
+            let height = min(108, width * 0.35)
+            let bandWidth = 1.20 * max(12, min(19, width / 19))
+            ZStack {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(LinearGradient(colors: [Color(white: 0.48), .white, Color(white: 0.78),
+                                                  Color(white: 0.38)], startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 1.5).strokeBorder(.black.opacity(0.85), lineWidth: 1.5))
+                    .frame(width: geometry.size.width * 0.98, height: height * 0.23)
+
+                ZStack {
+                    ceramic
+                    ForEach([CGFloat(0.08), CGFloat(0.92)], id: \.self) { x in
+                        Ellipse().fill(.white.opacity(0.82))
+                            .frame(width: width * 0.068, height: height * 0.21)
+                            .blur(radius: 5)
+                            .position(x: x * width, y: height * 0.35)
+                    }
+                    ForEach(centers.indices, id: \.self) { index in
+                        if colors[index] != .none {
+                            band(colors[index])
+                                .frame(width: bandWidth, height: height + 4)
+                                .position(x: width * centers[index], y: height / 2)
+                        }
+                    }
+                }
+                .frame(width: width, height: height)
+                .clipShape(AxialBody())
+                .overlay(AxialBody().stroke(.black.opacity(0.88), lineWidth: 1.8))
+                .shadow(color: .black.opacity(0.17), radius: 4, y: 4)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Illustration of \(colors.count)-band resistor. \(colors.map(\.rawValue).joined(separator: ", "))")
+    }
+}
