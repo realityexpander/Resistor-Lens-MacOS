@@ -1,0 +1,8 @@
+.DS_Store
+DerivedData/
+build/
+.swiftpm/
+synthetic_detector_report.csv
+real_photo_detector_report.csv
+ResistorLens-v*.zip
+ResistorLens_macOS_v*.zip
