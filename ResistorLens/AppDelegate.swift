@@ -262,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "Resistor Radar"
         alert.informativeText = """
-        Press \(settings.activationShortcut.displayName) and drag from the center of the first band to the center of the last. Drag 1 or 2 in the magnifier to adjust the line. Option-drag to pan.
+        Press \(settings.activationShortcut.displayName) and drag from the start of the first band to the end of the last. Drag 1 or 2 for live readings. Hold Option over the captured image to inspect a color, or Option-drag to pan.
 
         Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
 
@@ -334,11 +334,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         overlay.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         overlay.makeFirstResponder(view)
+        overlay.invalidateCursorRects(for: view)
+        ResistorPointer.manual.set()
     }
 
     @MainActor private func closeSelection() {
         selectionWindow?.orderOut(nil)
         selectionWindow = nil
+        NSCursor.arrow.set()
     }
 
     @MainActor private func showResult(_ detection: DetectionResult,

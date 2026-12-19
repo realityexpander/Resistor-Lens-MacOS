@@ -53,7 +53,6 @@ private final class RadarView: NSView {
     override var isFlipped: Bool { true }
     var radius = 0.0
     var angle = -Double.pi / 2
-    var rotating = true
     var match: RadarMatch?
 
     override func draw(_ dirtyRect: NSRect) {
@@ -76,6 +75,7 @@ private final class RadarView: NSView {
         }
         c.saveGState()
         if let hit = match {
+            c.translateBy(x: hit.offset.x, y: hit.offset.y)
             c.rotate(by: hit.angle)
             let w = hit.halfWidth + 3
             let frame = CGRect(x: -4, y: -w, width: hit.length + 8, height: w * 2)
@@ -90,6 +90,10 @@ private final class RadarView: NSView {
             c.fillEllipse(in: end)
             ink(.black, 1.25)
             c.strokeEllipse(in: end)
+            if hypot(hit.offset.x, hit.offset.y) > 6 {
+                c.fillEllipse(in: disc(3))
+                c.strokeEllipse(in: disc(3))
+            }
         } else if radius > 1 {
             let r = radius
             c.setFillColor(NSColor.white.withAlphaComponent(0.50).cgColor)
@@ -134,27 +138,18 @@ private final class RadarView: NSView {
             segment(.zero, CGPoint(x: r, y: 0))
         }
         c.restoreGState()
+    }
+}
 
-        // Keep the zigzag behind the hotspot and out of the decoded bands.
-        c.rotate(by: rotating ? (match?.angle ?? angle) + .pi : .pi / 4)
-        let symbol: [CGPoint] = [
-            .zero, CGPoint(x: 6, y: 0), CGPoint(x: 8, y: -6), CGPoint(x: 12, y: 6),
-            CGPoint(x: 16, y: -6), CGPoint(x: 20, y: 6), CGPoint(x: 24, y: -6),
-            CGPoint(x: 28, y: 6), CGPoint(x: 30, y: 0), CGPoint(x: 35, y: 0)
-        ]
-        ink(.black, 6)
-        c.addLines(between: symbol)
-        c.strokePath()
-        ink(.systemYellow, 3)
-        c.addLines(between: symbol)
-        c.strokePath()
-        c.setFillColor(NSColor.white.cgColor)
-        c.fillEllipse(in: disc(5))
-        ink(.black, 1.5)
-        c.strokeEllipse(in: disc(5))
-        c.setFillColor(NSColor.systemYellow.cgColor)
-        c.fillEllipse(in: disc(2.7))
-        c.strokeEllipse(in: disc(2.7))
+/// A separate small overlay follows the mouse during motion, dwell, search,
+/// a held result and the idle period after the last revolution.
+private final class RotorView: NSView {
+    override var isFlipped: Bool { true }
+    var angle: CGFloat = 0
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.clear(bounds)
+        ResistorPointer.draw(in: c, at: CGPoint(x: bounds.midX, y: bounds.midY), angle: angle)
     }
 }
 
@@ -173,7 +168,15 @@ final class HoverController: NSObject {
     private var finished = false
     private var hits: [RadarMatch] = []
     private var held: RadarMatch?
-    private var angleOffset = 0.0
+    private var rotationStart = 0.0
+    private let pointer = RotorView(frame: CGRect(x: 0, y: 0, width: 84, height: 84))
+    private lazy var pointerPanel: NSPanel = {
+        let panel = makePanel()
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+        panel.setContentSize(pointer.bounds.size)
+        panel.contentView = pointer
+        return panel
+    }()
     private var hiddenDisplay: CGDirectDisplayID?
     private let dial = RadarView(frame: .zero)
     private lazy var overlay = makePanel()
@@ -205,23 +208,32 @@ final class HoverController: NSObject {
         timer = nil
         dismiss()
         if running {
+            rotationStart = ProcessInfo.processInfo.systemUptime
             let t = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(tick(_:)), userInfo: nil, repeats: true)
-            RunLoop.main.add(t, forMode: .default)
+            RunLoop.main.add(t, forMode: .common)
             timer = t
             tick(t)
         }
     }
 
-    private func clearPanels() {
-        popup.orderOut(nil)
-        overlay.orderOut(nil)
-        if let display = hiddenDisplay {
-            CGDisplayShowCursor(display)
+    private func updatePointer(at point: CGPoint, on screen: NSScreen, angle: Double) {
+        let display = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        if hiddenDisplay != display {
+            if let old = hiddenDisplay { CGDisplayShowCursor(old) }
             hiddenDisplay = nil
+            if let display, CGDisplayHideCursor(display) == .success { hiddenDisplay = display }
+        }
+        let origin = CGPoint(x: point.x - pointer.bounds.midX, y: point.y - pointer.bounds.midY)
+        if pointerPanel.frame.origin != origin { pointerPanel.setFrameOrigin(origin) }
+        pointer.angle = angle + .pi
+        pointer.needsDisplay = true
+        if !pointerPanel.isVisible {
+            pointerPanel.orderFrontRegardless()
+            escape(true)
         }
     }
 
-    func dismiss(restarting: Bool = false) {
+    private func resetSearch() {
         generation &+= 1
         currentTask?.cancel()
         currentTask = nil
@@ -230,10 +242,20 @@ final class HoverController: NSObject {
         hits.removeAll()
         started = false
         finished = false
-        angleOffset = 0
         dial.match = nil
-        clearPanels()
-        if !restarting { escape(false) }
+        dial.radius = 0
+        popup.orderOut(nil)
+        overlay.orderOut(nil)
+    }
+
+    func dismiss() {
+        resetSearch()
+        pointerPanel.orderOut(nil)
+        if let display = hiddenDisplay {
+            CGDisplayShowCursor(display)
+            hiddenDisplay = nil
+        }
+        escape(false)
     }
 
     private var eligible: Bool {
@@ -253,7 +275,6 @@ final class HoverController: NSObject {
         guard eligible, let hit = held, let anchor, still(at: anchor) else { return false }
         let elapsed = hit.arrival(speed: speed)
         start = ProcessInfo.processInfo.systemUptime - elapsed
-        angleOffset = hit.angle - elapsed * spin + .pi / 2
         popup.orderOut(nil)
         held = nil
         dial.match = nil
@@ -261,8 +282,8 @@ final class HoverController: NSObject {
     }
 
     @objc private func tick(_ timer: Timer) {
-        guard eligible else {
-            if anchor != nil { dismiss() }
+        guard settings.hoverEnabled, !paused() else {
+            if pointerPanel.isVisible || anchor != nil || hiddenDisplay != nil { dismiss() }
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
@@ -271,11 +292,16 @@ final class HoverController: NSObject {
             dismiss()
             return
         }
+        let angle = (now - rotationStart) * spin - .pi / 2
+        updatePointer(at: point, on: screen, angle: angle)
+        guard eligible else {
+            if anchor != nil { resetSearch() }
+            return
+        }
         guard let anchor, still(at: anchor), screen.frame.contains(anchor) else {
-            if self.anchor != nil { dismiss(restarting: true) }
+            if self.anchor != nil { resetSearch() }
             self.anchor = point
             start = now + 0.28
-            escape(true)
             return
         }
         guard !finished, held == nil, now >= start else { return }
@@ -294,12 +320,9 @@ final class HoverController: NSObject {
             let container = NSView(frame: CGRect(origin: .zero, size: offset.size))
             dial.removeFromSuperview()
             dial.frame = frame.offsetBy(dx: -offset.minX, dy: -offset.minY)
-            dial.rotating = settings.rotateCursor
             container.addSubview(dial)
             overlay.contentView = container
             overlay.orderFrontRegardless()
-            if let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
-               CGDisplayHideCursor(id) == .success { hiddenDisplay = id }
             sample(anchor, screen)
         }
         let elapsed = max(0, now - start)
@@ -311,10 +334,11 @@ final class HoverController: NSObject {
             show(next, near: anchor, on: screen)
         } else if currentTask == nil && elapsed >= Double(settings.radarRadius) / speed + 0.025 {
             finished = true
-            clearPanels()
+            overlay.orderOut(nil)
+            popup.orderOut(nil)
         } else {
             dial.radius = min(Double(settings.radarRadius), elapsed * speed)
-            dial.angle = elapsed * spin - .pi / 2 + angleOffset
+            dial.angle = angle
             dial.needsDisplay = true
         }
     }
@@ -323,7 +347,8 @@ final class HoverController: NSObject {
         let radius = settings.radarRadius
         let threshold = settings.radarThreshold
         let sensitivity = settings.hoverSensitivity
-        let r = CGFloat(radius + 20)
+        let jitter = settings.radarJitter
+        let r = CGFloat(radius + 20 + jitter)
         let region = CGRect(x: point.x - r, y: point.y - r, width: 2*r, height: 2*r)
             .integral.intersection(screen.frame)
         let cursor = CGPoint(x: point.x - region.minX, y: region.maxY - point.y)
@@ -336,7 +361,7 @@ final class HoverController: NSObject {
                 try Task.checkCancellation()
                 let worker = Task.detached(priority: .userInitiated) {
                     HoverDetector.matches(image: image, cursor: cursor, sensitivity: sensitivity,
-                                          radius: radius, threshold: threshold)
+                                          radius: radius, threshold: threshold, jitter: jitter)
                         .sorted { $0.arrival(speed: searchSpeed) < $1.arrival(speed: searchSpeed) }
                 }
                 let matches = await withTaskCancellationHandler { await worker.value }
@@ -345,14 +370,13 @@ final class HoverController: NSObject {
                 self.hits = matches
             } catch {
                 guard let self, self.generation == version else { return }
-                self.dismiss()
+                self.resetSearch()
                 if ScreenCapture.accessDenied(error) {
                     self.setRunning(false)
                     self.accessLost()
                 } else {
                     self.anchor = point
                     self.start = ProcessInfo.processInfo.systemUptime + 3
-                    self.escape(true)
                 }
             }
         }

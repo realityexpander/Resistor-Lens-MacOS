@@ -35,18 +35,57 @@ enum HoverDetector {
         var width: Int { range.count }
     }
 
-    /// Sample one stationary snapshot. Reuse the radial profiles across turns
-    /// rather than repeating identical image processing 40 times per second.
+    /// Include the true pointer and eight evenly spaced boundary samples.
+    /// Stratified random samples cover the interior without moving the cursor.
+    static func offsets(jitter: Int) -> [CGPoint] {
+        let limit = Double(min(15, max(0, jitter)))
+        guard limit > 0 else { return [.zero] }
+        var points: [CGPoint] = [.zero]
+        for i in 0..<8 {
+            let a = Double(i) * .pi / 4
+            points.append(CGPoint(x: (cos(a) * limit).rounded(.towardZero),
+                                  y: (sin(a) * limit).rounded(.towardZero)))
+            let b = a + Double.random(in: 0..<(Double.pi / 4))
+            let r = limit * sqrt(Double.random(in: 0..<1))
+            points.append(CGPoint(x: cos(b) * r, y: sin(b) * r))
+        }
+        return points
+    }
+
+    /// Reuse one screen capture and one pixel buffer for the entire search.
     static func matches(image: CGImage, cursor: CGPoint, sensitivity: Int,
-                        radius: Int, threshold: Int) -> [RadarMatch] {
+                        radius: Int, threshold: Int, jitter: Int = 0) -> [RadarMatch] {
         guard let pixels = ImagePixels(image: image) else { return [] }
         let level = min(2, max(0, sensitivity))
         let contrast = [56.0, 42.0, 30.0][level]
         var hits: [RadarMatch] = []
-        for degrees in stride(from: 0, to: 360, by: [3, 2, 1][level]) {
+        for offset in offsets(jitter: jitter) {
             if Task.isCancelled { return [] }
+            let origin = CGPoint(x: cursor.x + offset.x, y: cursor.y + offset.y)
+            guard origin.x >= 0, origin.y >= 0, origin.x < CGFloat(pixels.width),
+                  origin.y < CGFloat(pixels.height) else { continue }
+            scan(pixels, origin: origin, offset: offset, level: level, contrast: contrast,
+                 radius: radius, threshold: threshold, hits: &hits)
+        }
+        // Adjacent rays can cross the same barrel. Collapse them by location,
+        // never by decoded resistance (two components can have the same value).
+        var distinct: [RadarMatch] = []
+        for hit in hits.sorted(by: { $0.fit > $1.fit }) {
+            if !distinct.contains(where: { $0.overlaps(hit) }) { distinct.append(hit) }
+        }
+        return distinct
+    }
+
+    private static func scan(_ pixels: ImagePixels, origin: CGPoint, offset: CGPoint,
+                             level: Int, contrast: Double, radius: Int, threshold: Int,
+                             hits: inout [RadarMatch]) {
+        // The opposite edge can be farther from a shifted probe. The accepted
+        // endpoint is still constrained by the original pointer-centered disk.
+        let reach = radius + Int(ceil(hypot(offset.x, offset.y)))
+        for degrees in stride(from: 0, to: 360, by: [3, 2, 1][level]) {
+            if Task.isCancelled { return }
             let angle = Double(degrees) * .pi / 180
-            let probe = Probe(pixels: pixels, cursor: cursor, angle: angle, radius: radius)
+            let probe = Probe(pixels: pixels, cursor: origin, angle: angle, radius: reach)
             guard probe.samples.count >= 32 else { continue }
             for body in bodyColors(in: probe.samples) {
                 let stripes = findStripes(in: probe.samples, body: body, contrast: contrast)
@@ -55,23 +94,18 @@ enum HoverDetector {
                     for count in 4...min(6, stripes.count - first) {
                         let before = first > 0 ? stripes[first - 1] : nil
                         let after = first + count < stripes.count ? stripes[first + count] : nil
-                        if let hit = assess(Array(stripes[first..<(first + count)]),
+                        if var hit = assess(Array(stripes[first..<(first + count)]),
                                             before: before, after: after, probe: probe,
                                             body: body, contrast: contrast, angle: angle,
-                                            radius: radius, threshold: threshold) {
+                                            radius: reach, threshold: threshold) {
+                            hit.offset = offset
+                            guard hit.distance <= Double(radius) else { continue }
                             hits.append(hit)
                         }
                     }
                 }
             }
         }
-        // Adjacent rays can cross the same barrel. Collapse them by location,
-        // never by decoded resistance (two components can have the same value).
-        var distinct: [RadarMatch] = []
-        for hit in hits.sorted(by: { $0.rank > $1.rank }) {
-            if !distinct.contains(where: { $0.overlaps(hit) }) { distinct.append(hit) }
-        }
-        return distinct
     }
 
     /// Ray from the lead. A short margin behind the tip lets the user
@@ -242,16 +276,31 @@ struct RadarMatch {
     let length: Double
     let halfWidth: Double
     let rank: Double
+    var offset: CGPoint = .zero
+
+    // Prefer a well-centered scan. Break near ties in favor of the actual tip.
+    var fit: Double { rank - 0.18 * hypot(offset.x, offset.y) }
+    var distance: Double {
+        hypot(offset.x + cos(angle) * length, offset.y + sin(angle) * length)
+    }
 
     func overlaps(_ other: RadarMatch) -> Bool {
         let delta = abs(atan2(sin(angle - other.angle), cos(angle - other.angle)))
-        return delta < max(0.14, atan2(max(halfWidth, other.halfWidth), min(length, other.length)))
+        guard delta < 0.55 else { return false }
+        // Compare the physical midpoints along the normal to the mean axis.
+        let normal = angle + atan2(sin(other.angle - angle), cos(other.angle - angle)) / 2
+        func lateral(_ m: RadarMatch) -> Double {
+            let x = m.offset.x + cos(m.angle) * m.length / 2
+            let y = m.offset.y + sin(m.angle) * m.length / 2
+            return y * cos(normal) - x * sin(normal)
+        }
+        return abs(lateral(self) - lateral(other)) < (halfWidth + other.halfWidth) * 0.8
     }
 
     /// First time a clockwise turn starting at twelve can reach this end.
     func arrival(speed: Double) -> Double {
         let phase = (angle / (2 * .pi) + 0.25).truncatingRemainder(dividingBy: 1)
-        return (ceil(length * 40 / speed - phase) + phase) / 40
+        return (ceil(distance * 40 / speed - phase) + phase) / 40
     }
 
     /// AppKit uses a bottom-left origin. Protect the full rotated body plus
@@ -262,8 +311,8 @@ struct RadarMatch {
         var area = CGRect(x: p.x - 39, y: p.y - 39, width: 78, height: 78)
         for d in [-6.0, length + 9] {
             for side in [-w, w] {
-                let x = p.x + u * d - v * side
-                let y = p.y + v * d + u * side
+                let x = p.x + offset.x + u * d - v * side
+                let y = p.y - offset.y + v * d + u * side
                 area = area.union(CGRect(x: x, y: y, width: 1, height: 1))
             }
         }

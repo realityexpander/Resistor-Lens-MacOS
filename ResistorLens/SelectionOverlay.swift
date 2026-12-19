@@ -4,8 +4,7 @@ final class SelectionWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 }
 
-/// A transparent, mouse-intercepting layer. Draw from the *center* of the
-/// first resistor band to the *center* of the last band, in reading order.
+/// The hotspot on the upper-left lead defines the exact selection position.
 final class SelectionOverlay: NSView {
     var onSelection: ((NSPoint, NSPoint) -> Void)?
     var onCancel: (() -> Void)?
@@ -13,6 +12,15 @@ final class SelectionOverlay: NSView {
     private var end: NSPoint?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: ResistorPointer.manual)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        ResistorPointer.manual.set()
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -22,6 +30,7 @@ final class SelectionOverlay: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        ResistorPointer.manual.set()
         end = convert(event.locationInWindow, from: nil)
         needsDisplay = true
     }
@@ -46,7 +55,7 @@ final class SelectionOverlay: NSView {
         NSColor.black.withAlphaComponent(0.10).setFill()
         NSBezierPath(rect: bounds).fill()
 
-        let instructions = "Drag from the CENTER of band 1 to the CENTER of the last band • Esc cancels"
+        let instructions = "Drag from the START of band 1 to the END of the last band • Esc cancels"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.boldSystemFont(ofSize: 16),
             .foregroundColor: NSColor.white,

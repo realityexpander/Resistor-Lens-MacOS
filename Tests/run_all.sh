@@ -23,8 +23,10 @@ swiftc ResistorLens/ResistorCode.swift Tests/CorpusFormat.swift Tests/Confidence
 
 if [ "$(uname -s)" = 'Darwin' ]; then
   echo '=== Hover Detect and magnifier resampling ==='
-  swiftc -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift \
+  swiftc -O -target "$(uname -m)-apple-macosx14.0" -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift \
     ResistorLens/CropGeometry.swift ResistorLens/ResistorCrop.swift ResistorLens/HoverDetector.swift \
+    ResistorLens/ShortcutSpec.swift ResistorLens/AppSettings.swift ResistorLens/ConfidenceWarning.swift \
+    ResistorLens/ResistorArtwork.swift ResistorLens/SourceCropView.swift ResistorLens/ResultView.swift \
     Tests/HoverDetectorTests.swift -o "$WORK/hover"
   "$WORK/hover"
   echo '=== Production ColorBandDetector on 50 synthetic RGB scan images ==='

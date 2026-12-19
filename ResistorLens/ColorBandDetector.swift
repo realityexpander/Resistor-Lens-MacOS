@@ -5,6 +5,9 @@ import AppKit
 struct BandEstimate {
     let color: BandColor
     let confidencePercent: Int
+    /// Interior sample before any palette substitution, and its position on the scan.
+    var sample: RGB? = nil
+    var fraction: ClosedRange<Double>? = nil
 }
 
 struct DetectionResult {
@@ -12,7 +15,11 @@ struct DetectionResult {
     let note: String
 }
 
-struct RGB {
+struct RGB: Equatable {
+    var hex: String {
+        String(format: "#%02X%02X%02X", Int(r.rounded()), Int(g.rounded()), Int(b.rounded()))
+    }
+
     let r: Double
     let g: Double
     let b: Double
@@ -119,6 +126,11 @@ enum ColorBandDetector {
             return DetectionResult(bands: [], note: "Image could not be read. Choose the colors manually.")
         }
 
+        return detect(pixels: pixels, pixelStart: start, pixelEnd: end)
+    }
+
+    /// A crop reuses its decoded RGBA buffer throughout a drag.
+    static func detect(pixels: ImagePixels, pixelStart start: CGPoint, pixelEnd end: CGPoint) -> DetectionResult {
         let length = hypot(end.x - start.x, end.y - start.y)
         guard length > 15 else {
             return DetectionResult(bands: [], note: "Draw a longer line across all the bands.")
@@ -206,8 +218,13 @@ enum ColorBandDetector {
             merged = Array(merged.sorted(by: { $0.score > $1.score }).prefix(6))
                 .sorted(by: { $0.begin < $1.begin })
         }
-        let estimates = merged.map { BandEstimate(color: $0.color,
-                                                   confidencePercent: $0.confidencePercent) }
+        let estimates = merged.map { band -> BandEstimate in
+            let edge = min(3, (band.end - band.begin) / 5)
+            let interior = samples[(band.begin + edge)..<(band.end - edge)]
+            let extent = Double(band.begin) / Double(n)...Double(band.end) / Double(n)
+            return BandEstimate(color: band.color, confidencePercent: band.confidencePercent,
+                                sample: RGB.average(Array(interior)), fraction: extent)
+        }
         let message: String
         if (4...6).contains(estimates.count) {
             message = "Estimated \(estimates.count) bands. Verify every color, especially brown/red and gold/yellow."
@@ -264,8 +281,13 @@ enum ColorBandDetector {
         (.silver, RGB(r: 189, g: 191, b: 196))
     ]
 
+    private static let referenceLabs = references.map { ($0.0, $0.1.lab) }
+
+    /// Match an individual magnifier pixel without imposing the stripe-width test.
+    static func nearestColor(to pixel: RGB) -> BandColor { nearest(to: pixel.lab).color }
+
     private static func nearest(to sample: Lab) -> (color: BandColor, distance: Double, second: Double) {
-        let matches = references.map { ($0.0, sample.distance(to: $0.1.lab)) }
+        let matches = referenceLabs.map { ($0.0, sample.distance(to: $0.1)) }
             .sorted { $0.1 < $1.1 }
         guard let best = matches.first else { return (.unknown, 100, 100) }
         return (best.0, best.1, matches.dropFirst().first?.1 ?? best.1)
@@ -291,7 +313,7 @@ enum ColorBandDetector {
                                        g: min(255, $0.g * gain),
                                        b: min(255, $0.b * gain)) }
         let match = classify(region: adjusted, contrast: contrast, size: normalizedWidth)
-        return BandEstimate(color: match.color, confidencePercent: match.confidence)
+        return BandEstimate(color: match.color, confidencePercent: match.confidence, sample: mean)
     }
 
     private static func classify(region: [RGB], contrast: Double,

@@ -2,23 +2,30 @@ import AppKit
 import SwiftUI
 import AVFoundation
 
-// The color is a secondary visual cue; all options display plain English names.
+// Fixed, saturated reference colors. Image matching uses the separate
+// pigment references in ColorBandDetector.
+extension RGB {
+    var displayColor: Color {
+        Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255, opacity: 1)
+    }
+}
+
 extension BandColor {
     var swatch: Color {
         switch self {
         case .unknown: return Color(red: 0.48, green: 0.48, blue: 0.50)
-        case .black: return Color(red: 0.09, green: 0.09, blue: 0.10)
-        case .brown: return Color(red: 0.43, green: 0.23, blue: 0.11)
-        case .red: return Color(red: 0.84, green: 0.12, blue: 0.13)
-        case .orange: return Color(red: 0.96, green: 0.44, blue: 0.07)
-        case .yellow: return Color(red: 0.96, green: 0.82, blue: 0.14)
-        case .green: return Color(red: 0.10, green: 0.55, blue: 0.23)
-        case .blue: return Color(red: 0.12, green: 0.31, blue: 0.79)
-        case .violet: return Color(red: 0.55, green: 0.24, blue: 0.72)
-        case .gray: return Color(red: 0.51, green: 0.51, blue: 0.51)
-        case .white: return .white
-        case .gold: return Color(red: 0.78, green: 0.60, blue: 0.18)
-        case .silver: return Color(red: 0.75, green: 0.76, blue: 0.79)
+        case .black: return Color(white: 0.02)
+        case .brown: return Color(red: 0.54, green: 0.23, blue: 0.035)
+        case .red: return Color(red: 1, green: 0, blue: 0)
+        case .orange: return Color(red: 1, green: 0.48, blue: 0)
+        case .yellow: return Color(red: 1, green: 0.94, blue: 0)
+        case .green: return Color(red: 0, green: 0.78, blue: 0.12)
+        case .blue: return Color(red: 0, green: 0.24, blue: 1)
+        case .violet: return Color(red: 0.65, green: 0, blue: 1)
+        case .gray: return Color(white: 0.48)
+        case .white: return Color(white: 1)
+        case .gold: return Color(red: 0.86, green: 0.62, blue: 0.01)
+        case .silver: return Color(red: 0.76, green: 0.79, blue: 0.84)
         case .none: return .clear // An absent tolerance band is not painted.
         }
     }
@@ -29,6 +36,8 @@ struct BandEntry {
     /// Nil if no evidence was available for that band.
     var confidencePercent: Int?
     var manuallyEdited: Bool = false
+    var sample: RGB? = nil
+    var fraction: ClosedRange<Double>? = nil
 }
 
 @MainActor
@@ -60,7 +69,8 @@ final class ResultState: ObservableObject {
 
     private static func makeEntries(_ detection: DetectionResult) -> [BandEntry] {
         var rows = detection.bands.prefix(6).map {
-            BandEntry(color: $0.color, confidencePercent: $0.confidencePercent)
+            BandEntry(color: $0.color, confidencePercent: $0.confidencePercent,
+                      sample: $0.sample, fraction: $0.fraction)
         }
         while rows.count < 6 { rows.append(BandEntry(color: .unknown, confidencePercent: nil)) }
         return rows
@@ -71,15 +81,68 @@ final class ResultState: ObservableObject {
         bandCount = value
     }
 
+    // Coalesce rapid pointer events. A drag uses the original endpoints and
+    // commits only once, so dragging never accumulates deltas or repeats speech.
+    private var original: (line: ScanLine, bands: [BandEntry], count: Int, note: String)?
+    private var pending: ScanLine?
+    private var previewTask: Task<Void, Never>?
+
+    func preview(_ line: ScanLine) {
+        guard line.isLongEnough else { cancelPreview(); return }
+        if original == nil {
+            original = (scanLine, entries, bandCount, note)
+            speaker.stopSpeaking(at: .immediate)
+        }
+        pending = line
+        guard previewTask == nil else { return }
+        previewTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            guard !Task.isCancelled, let self, let latest = self.pending else { return }
+            self.previewTask = nil
+            self.pending = nil
+            self.applyScan(latest)
+        }
+    }
+
+    private func stopPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        pending = nil
+        original = nil
+    }
+
+    func cancelPreview() {
+        guard let original else { return }
+        stopPreview()
+        scanLine = original.line
+        entries = original.bands
+        bandCount = original.count
+        note = original.note
+    }
+
     func remeasure(_ line: ScanLine) {
-        guard let crop = capturedCrop, line.isLongEnough else { return }
+        guard line.isLongEnough, line != original?.line else { cancelPreview(); return }
+        stopPreview()
+        applyScan(line)
+        speaker.stopSpeaking(at: .immediate)
+        if speechSettings.automaticallySpeak { speakResult() }
+    }
+
+    private func applyScan(_ line: ScanLine) {
+        guard let crop = capturedCrop else { return }
         let result = crop.detect(line)
         scanLine = line
         entries = Self.makeEntries(result)
         bandCount = Self.count(for: result, preferred: selectedCount)
         note = result.note
-        speaker.stopSpeaking(at: .immediate)
-        if speechSettings.automaticallySpeak { speakResult() }
+    }
+
+    func bandRole(at pixel: CGPoint) -> BandRole? {
+        guard let fraction = scanLine.fraction(at: pixel),
+              let index = entries.prefix(bandCount).firstIndex(where: {
+                  $0.fraction?.contains(fraction) == true
+              }) else { return nil }
+        return BandRole.at(index, total: bandCount)
     }
 
     var currentColors: [BandColor] {
@@ -125,7 +188,13 @@ final class ResultState: ObservableObject {
     func reverse() {
         scanLine = scanLine.reversed
         let reversed = Array(entries.prefix(bandCount).reversed())
-        for index in reversed.indices { entries[index] = reversed[index] }
+        for index in reversed.indices {
+            var entry = reversed[index]
+            if let range = entry.fraction {
+                entry.fraction = (1 - range.upperBound)...(1 - range.lowerBound)
+            }
+            entries[index] = entry
+        }
     }
 
     func copyResult() {
@@ -164,7 +233,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v10 - Screen-image estimate")
+                    Text("v11 - Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -174,43 +243,10 @@ struct ResultView: View {
                     .accessibilityLabel("Open Settings")
                 }
 
-                // Always place this warning above the large numeric result.
-                // The summary recalculates when any band, band count, or threshold changes.
                 let warning = state.warningAssessment(
                     averageThreshold: settings.averageWarningThreshold,
                     criticalThreshold: settings.criticalBandThreshold
                 )
-                if warning.shouldWarn {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 25, weight: .bold))
-                            .foregroundColor(.black)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("WARNING: LOW CONFIDENCE")
-                                .font(.system(size: 19, weight: .black))
-                                .foregroundColor(.black)
-                            Text(warning.details)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.black)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("Check the magnified image and correct the uncertain colors before relying on this reading.")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.black)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 1.0, green: 0.87, blue: 0.26),
-                                in: RoundedRectangle(cornerRadius: 11))
-                    .overlay(RoundedRectangle(cornerRadius: 11)
-                        .strokeBorder(Color.black, lineWidth: 2))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Warning: low confidence. " + warning.details)
-                }
-
                 VStack(spacing: 3) {
                     if let reading = state.reading {
                         Text(reading.formattedResistance)
@@ -229,7 +265,7 @@ struct ResultView: View {
                             .font(.subheadline)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 68)
 
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -258,10 +294,13 @@ struct ResultView: View {
                             .frame(maxWidth: .infinity)
                             .background(Color(nsColor: .textBackgroundColor),
                                         in: RoundedRectangle(cornerRadius: 8))
+                        if warning.shouldWarn {
+                            ConfidenceBanner(warning: warning)
+                        }
                         Toggle("High-contrast band edges", isOn: $settings.highContrastEdges)
                             .toggleStyle(.checkbox)
                             .font(.caption)
-                        Text("Generated illustration updates when you correct a color below.")
+                        Text("The preview uses standard colors. Compare each one with its captured sample below.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -300,7 +339,7 @@ struct ResultView: View {
                     HStack {
                         Text("Band editor").font(.headline)
                         Spacer()
-                        Text("Choose color and its position-specific value")
+                        Text("Sample shows the captured color. Standard follows your selection.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -310,19 +349,7 @@ struct ResultView: View {
                         let color = state.entries[index].color
 
                         HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(color.swatch)
-                                .frame(width: 25, height: 35)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .strokeBorder(Color.white.opacity(0.9), lineWidth: 2)
-                                }
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .strokeBorder(Color.black.opacity(0.6), lineWidth: 0.8)
-                                }
-                                .accessibilityHidden(true)
-
+                            BandSwatches(entry: state.entries[index])
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Band \(index + 1) · \(role.title)")
                                     .font(.subheadline.weight(.medium))
@@ -392,5 +419,52 @@ struct ResultView: View {
         }
         .frame(minWidth: 710, minHeight: 620)
         .onExitCommand { NSApp.keyWindow?.close() }
+    }
+}
+
+private struct ConfidenceBanner: View {
+    let warning: ConfidenceWarningAssessment
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("WARNING: LOW CONFIDENCE", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .black))
+                .minimumScaleFactor(0.85)
+            Text(warning.details).font(.caption.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.black)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 1, green: 0.87, blue: 0.26), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.black, lineWidth: 1.5))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct BandSwatches: View {
+    let entry: BandEntry
+
+    var body: some View {
+        HStack(spacing: 5) {
+            chip("Sample", entry.sample?.displayColor, entry.sample?.hex ?? "No sample")
+            chip("Standard", entry.color == .unknown || entry.color == .none ? nil : entry.color.swatch,
+                 entry.color.rawValue)
+        }
+    }
+
+    private func chip(_ title: String, _ color: Color?, _ detail: String) -> some View {
+        VStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(color ?? Color.clear)
+                .frame(width: 49, height: 24)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.black.opacity(0.75)))
+                .overlay { if color == nil { Text("—") } }
+            Text(title).font(.caption2.weight(.medium))
+        }
+        .help(title + " · " + detail)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + " " + detail)
     }
 }

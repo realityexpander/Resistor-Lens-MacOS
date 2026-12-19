@@ -94,8 +94,8 @@ final class AppSettings: ObservableObject {
     @Published var radarRPM: Int {
         didSet { defaults.set(radarRPM, forKey: "radarRPM") }
     }
-    @Published var rotateCursor: Bool {
-        didSet { defaults.set(rotateCursor, forKey: "rotateCursor") }
+    @Published var radarJitter: Int {
+        didSet { defaults.set(radarJitter, forKey: "radarJitter") }
     }
     @Published var hoverEnabled: Bool {
         didSet { defaults.set(hoverEnabled, forKey: Key.hoverEnabled) }
@@ -137,7 +137,7 @@ final class AppSettings: ObservableObject {
         self.radarThreshold = min(95, max(0, defaults.object(forKey: "radarThreshold") as? Int ?? 60))
         self.radarSpeed = min(120, max(5, defaults.object(forKey: "radarSpeed") as? Int ?? 30))
         self.radarRPM = min(180, max(15, defaults.object(forKey: "radarRPM") as? Int ?? 60))
-        self.rotateCursor = defaults.object(forKey: "rotateCursor") as? Bool ?? true
+        self.radarJitter = min(15, max(0, defaults.object(forKey: "radarJitter") as? Int ?? 15))
         self.hoverEnabled = defaults.bool(forKey: Key.hoverEnabled)
         self.hoverRequiresKeys = defaults.bool(forKey: Key.hoverRequiresKeys)
         let sensitivity = defaults.object(forKey: Key.hoverSensitivity) as? Int ?? 1

@@ -24,6 +24,48 @@ enum SchematicIcon {
     }()
 }
 
+/// Both cursors use the same contact ring. Coordinates increase downwards.
+enum ResistorPointer {
+    @MainActor static let manual: NSCursor = {
+        let hotspot = NSPoint(x: 7, y: 7)
+        let image = NSImage(size: NSSize(width: 38, height: 38), flipped: true) { _ in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            draw(in: c, at: hotspot, angle: .pi / 4)
+            return true
+        }
+        return NSCursor(image: image, hotSpot: hotspot)
+    }()
+
+    static func draw(in c: CGContext, at point: CGPoint, angle: CGFloat) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.translateBy(x: point.x, y: point.y)
+        c.rotate(by: angle)
+        c.setLineJoin(.round)
+        c.setLineCap(.round)
+        let line: [CGPoint] = [
+            .zero, CGPoint(x: 6, y: 0), CGPoint(x: 8, y: -6), CGPoint(x: 12, y: 6),
+            CGPoint(x: 16, y: -6), CGPoint(x: 20, y: 6), CGPoint(x: 24, y: -6),
+            CGPoint(x: 28, y: 6), CGPoint(x: 30, y: 0), CGPoint(x: 35, y: 0)
+        ]
+        let yellow = NSColor(calibratedRed: 1, green: 0.86, blue: 0.06, alpha: 1)
+        for (color, width) in [(NSColor.black, CGFloat(6)), (yellow, CGFloat(3))] {
+            c.setStrokeColor(color.cgColor)
+            c.setLineWidth(width)
+            c.addLines(between: line)
+            c.strokePath()
+        }
+        c.setStrokeColor(NSColor.black.cgColor)
+        c.setLineWidth(1.5)
+        for (color, r) in [(NSColor.white, CGFloat(5)), (yellow, CGFloat(2.7))] {
+            let dot = CGRect(x: -r, y: -r, width: 2*r, height: 2*r)
+            c.setFillColor(color.cgColor)
+            c.fillEllipse(in: dot)
+            c.strokeEllipse(in: dot)
+        }
+    }
+}
+
 /// The end caps rise above the narrower ceramic waist. All pigment and
 /// reflections share the same clipping path, including on the two shoulders.
 private struct AxialBody: Shape {

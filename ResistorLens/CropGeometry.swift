@@ -54,6 +54,17 @@ struct ScanLine: Equatable {
     var end: CGPoint
 
     var isLongEnough: Bool { hypot(end.x - start.x, end.y - start.y) > 15 }
+    /// Project a sampled pixel onto the scan axis to look up its band role.
+    func fraction(at p: CGPoint) -> Double? {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let squared = dx * dx + dy * dy
+        guard squared > 0 else { return nil }
+        let x = p.x - start.x, y = p.y - start.y
+        guard abs(x * dy - y * dx) <= 0.3 * squared else { return nil }
+        let t = (x * dx + y * dy) / squared
+        return (0...1).contains(t) ? Double(t) : nil
+    }
+
     var reversed: ScanLine { ScanLine(start: end, end: start) }
 }
 

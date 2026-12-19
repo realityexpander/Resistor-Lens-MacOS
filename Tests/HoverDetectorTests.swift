@@ -63,7 +63,7 @@ struct HoverDetectorTests {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
 
-    static func main() {
+    @MainActor static func main() async {
         func scored(_ last: Int) -> HoverReading? {
             HoverReading(bands: zip(four, [60, 60, 60, last]).map {
                 BandEstimate(color: $0, confidencePercent: $1)
@@ -136,6 +136,26 @@ struct HoverDetectorTests {
             }
         }
         print("PASS endpoint-only radar, radius, deduplication, timing, geometry, 216 card positions")
+        precondition(HoverDetector.offsets(jitter: 0) == [.zero])
+        for _ in 0..<10 {
+            let points = HoverDetector.offsets(jitter: 15)
+            precondition(points.first == .zero && points.count == 17)
+            precondition(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
+        }
+        let displaced = CGPoint(x: 28, y: 155)
+        precondition(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
+        let corrected = HoverDetector.matches(image: horizontal, cursor: displaced,
+            sensitivity: 1, radius: 250, threshold: 60, jitter: 15)
+        precondition(corrected.count == 1 && corrected[0].result.colors == four, "Recover 15 px offset")
+        let aligned = corrected[0]
+        precondition(aligned.offset.y < -9 && aligned.distance <= 250)
+        let correctedEnd = CGPoint(x: displaced.x + aligned.offset.x + cos(aligned.angle) * aligned.length,
+                                   y: displaced.y - aligned.offset.y - sin(aligned.angle) * aligned.length)
+        precondition(aligned.protectedArea(at: displaced).contains(correctedEnd))
+        let tooSmall = HoverDetector.matches(image: horizontal, cursor: displaced,
+            sensitivity: 1, radius: 150, threshold: 60, jitter: 15)
+        precondition(tooSmall.isEmpty, "Jitter must not exceed the selected radius")
+        print("PASS bounded jitter, recovery at 15 px, deduplication, protected geometry and radius limit")
         let double = fixture(four, lower: five)
         precondition(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
         precondition(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
@@ -151,5 +171,59 @@ struct HoverDetectorTests {
                                          from: CGPoint(x: -112, y: 140), to: CGPoint(x: -28, y: 140))!
         precondition(rotated.detect(rotated.originalLine).bands.map(\.color) == four)
         print("PASS editable endpoints, reversed pixels, short lines and nonzero Retina screen origin")
+        let map = MagnifierTransform(imageSize: crop.pixelSize, viewport: CGSize(width: 340, height: 150),
+                                      zoom: 2, pan: CGSize(width: 12, height: -6))
+        let pixel = CGPoint(x: 152, y: 100)
+        let rgb = crop.sample(at: map.pixel(map.position(pixel)))!
+        precondition(ColorBandDetector.nearestColor(to: rgb) == .red)
+        precondition(rgb.hex == "#D22326")
+        precondition(crop.sample(at: CGPoint(x: -1, y: 100)) == nil)
+        let read = crop.detect(upper)
+        precondition(read.bands[2].sample?.hex == rgb.hex)
+        precondition(read.bands[2].fraction?.contains(upper.fraction(at: pixel)!) == true)
+        print("PASS cached scan pixels, zoom and pan, color name, hex, band sample and location")
+
+        let domain = "RadarTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = AppSettings(defaults: defaults)
+        precondition(settings.radarJitter == 15)
+        settings.radarJitter = 0
+        precondition(AppSettings(defaults: defaults).radarJitter == 0)
+        let state = ResultState(detection: read, crop: crop, speechSettings: settings)
+        state.remeasure(upper)
+        precondition(state.reading?.ohms == 4700)
+        precondition(state.bandRole(at: pixel) == .multiplier)
+        state.setColor(.green, at: 2)
+        precondition(state.entries[2].sample?.hex == rgb.hex && state.currentColors[2] == .green)
+        state.reverse()
+        precondition(state.entries[1].sample?.hex == rgb.hex && state.bandRole(at: pixel) == .digit(2))
+        state.reverse()
+        state.preview(lower)
+        for _ in 0..<100 {
+            if state.scanLine == lower { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        precondition(state.bandCount == 5 && state.reading?.ohms == 10_000, "Preview before release")
+        state.cancelPreview()
+        precondition(state.scanLine == upper && state.currentColors[2] == .green)
+        state.preview(lower)
+        state.remeasure(upper.reversed)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        precondition(state.currentColors == Array(four.reversed()), "Cancelled preview overwrote release")
+        print("PASS live drag, cancel and final commit, manual swatch preservation, reversed band roles")
+        let cursor = ResistorPointer.manual
+        precondition(cursor.hotSpot == CGPoint(x: 7, y: 7))
+        let cursorImage = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let bitmap = ImagePixels(image: cursorImage)!
+        var yellow = 0
+        for row in (bitmap.height / 2)..<bitmap.height {
+            for column in (bitmap.width / 2)..<bitmap.width {
+                let sample = bitmap.color(x: column, y: row)
+                if sample.r > 180 && sample.g > 130 && sample.b < 80 { yellow += 1 }
+            }
+        }
+        precondition(yellow > 10, "The 45-degree yellow resistor must extend down and right")
+        print("PASS manual resistor cursor image and upper-left hotspot")
     }
 }

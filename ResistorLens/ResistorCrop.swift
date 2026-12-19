@@ -8,6 +8,20 @@ struct CapturedResistorCrop {
     /// Fractions of the output width, after rotation, of the user-drawn line.
     let scanStartX: CGFloat
     let scanEndX: CGFloat
+    private let pixels: ImagePixels?
+
+    init(image: CGImage, scanStartX: CGFloat, scanEndX: CGFloat) {
+        self.image = image
+        self.scanStartX = scanStartX
+        self.scanEndX = scanEndX
+        self.pixels = ImagePixels(image: image)
+    }
+
+    /// Coordinates are in the original cropped image, before display zoom/pan.
+    func sample(at point: CGPoint) -> RGB? {
+        guard CGRect(origin: .zero, size: pixelSize).contains(point) else { return nil }
+        return pixels?.color(x: Int(point.x), y: Int(point.y))
+    }
 }
 
 /// Produces a *real pixel crop* of the captured screen, with the selected
@@ -61,6 +75,9 @@ extension CapturedResistorCrop {
     }
 
     func detect(_ line: ScanLine) -> DetectionResult {
-        ColorBandDetector.detect(image: image, pixelStart: line.start, pixelEnd: line.end)
+        guard let pixels else {
+            return DetectionResult(bands: [], note: "Could not read the captured pixels.")
+        }
+        return ColorBandDetector.detect(pixels: pixels, pixelStart: line.start, pixelEnd: line.end)
     }
 }
