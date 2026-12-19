@@ -64,6 +64,7 @@ struct HoverDetectorTests {
     }
 
     @MainActor static func main() async {
+        setbuf(stdout, nil) // Preserve test output even if a subsequent assertion traps.
         func scored(_ last: Int) -> HoverReading? {
             HoverReading(bands: zip(four, [60, 60, 60, last]).map {
                 BandEstimate(color: $0, confidencePercent: $1)
