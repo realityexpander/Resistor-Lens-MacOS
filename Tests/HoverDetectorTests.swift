@@ -231,9 +231,14 @@ struct HoverDetectorTests {
         precondition(state.bandRole(at: pixel) == .multiplier)
         state.setColor(.green, at: 2)
         precondition(state.entries[2].sample?.hex == rgb.hex && state.currentColors[2] == .green)
+        let editedColors = state.currentColors
         state.reverse()
+        precondition(state.scanLine == upper.reversed && state.currentColors == Array(editedColors.reversed()))
+        precondition(state.entries[1].manuallyEdited)
         precondition(state.entries[1].sample?.hex == rgb.hex && state.bandRole(at: pixel) == .digit(2))
         state.reverse()
+        precondition(state.scanLine == upper && state.currentColors == editedColors)
+        print("PASS flipping twice restores endpoints, band order, samples and manual corrections")
         state.preview(lower)
         for _ in 0..<100 {
             if state.scanLine == lower { break }
@@ -249,7 +254,23 @@ struct HoverDetectorTests {
         print("PASS live drag, cancel and final commit, manual swatch preservation, reversed band roles")
         let cursor = ResistorPointer.manual
         precondition(cursor.hotSpot == CGPoint(x: 7, y: 7))
-        let cursorImage = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let area = CGRect(x: 0, y: 0, width: 800, height: 600)
+        for x: CGFloat in [0, 400, 799] {
+            for y: CGFloat in [0, 300, 599] {
+                let point = CGPoint(x: x, y: y)
+                let badge = SelectionOverlay.startBadge(at: point, in: area)
+                precondition(area.contains(badge) && !badge.contains(point))
+                let rect = SelectionOverlay.pointerRect(at: point)
+                precondition(rect.minX + cursor.hotSpot.x == x && rect.maxY - cursor.hotSpot.y == y)
+            }
+        }
+        print("PASS numbered start badge stays on screen and pointer hotspot follows the selected pixel")
+        let rect = SelectionOverlay.pointerRect(at: CGPoint(x: 7, y: 31))
+        let rendered = NSImage(size: cursor.image.size, flipped: false) { _ in
+            cursor.image.draw(in: rect)
+            return true
+        }
+        let cursorImage = rendered.cgImage(forProposedRect: nil, context: nil, hints: nil)!
         let bitmap = ImagePixels(image: cursorImage)!
         var yellow = 0
         for row in (bitmap.height / 2)..<bitmap.height {

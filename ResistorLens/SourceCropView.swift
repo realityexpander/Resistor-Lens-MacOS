@@ -71,14 +71,16 @@ struct SourceCropView: View {
                 Button("Fit", action: fit)
             }
             .font(.caption)
-            HStack(spacing: 8) {
-                Button("Reset line") {
-                    state.remeasure(crop.originalLine)
-                    tooShort = false
-                    fit()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    endpointButtons
+                    displayOptions
                 }
-                Toggle("Scan line", isOn: $settings.showScanLine)
-                Toggle("Sharp pixels", isOn: $settings.sharpPixels)
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 6) {
+                    endpointButtons
+                    displayOptions
+                }
             }
             .toggleStyle(.checkbox)
             .controlSize(.small)
@@ -87,11 +89,35 @@ struct SourceCropView: View {
                 Label("Draw a longer line. The previous reading is still shown.", systemImage: "info.circle")
                     .font(.caption.bold())
             } else {
-                Text("Drag 1 or 2 or draw a line for live readings. Hold Option to inspect a color. Option-drag to pan. Double-click to fit.")
+                Text("Drag 1 or 2 or draw a line for live readings. Press F to flip the endpoints. Hold Option to inspect a color. Option-drag to pan. Double-click to fit.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var endpointButtons: some View {
+        HStack(spacing: 8) {
+            Button("Flip 1 and 2") {
+                state.reverse()
+                tooShort = false
+            }
+            .keyboardShortcut("f", modifiers: [])
+            .help("Swap endpoints and reverse the band order (F)")
+            Button("Reset Line") {
+                state.remeasure(crop.originalLine)
+                tooShort = false
+                fit()
+            }
+        }
+        .disabled(dragMode != nil)
+    }
+
+    private var displayOptions: some View {
+        HStack(spacing: 8) {
+            Toggle("Scan line", isOn: $settings.showScanLine)
+            Toggle("Sharp pixels", isOn: $settings.sharpPixels)
         }
     }
 
