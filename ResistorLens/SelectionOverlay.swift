@@ -16,6 +16,7 @@ final class SelectionWindow: NSWindow {
 
 /// The hotspot on the upper-left lead defines the exact selection position.
 final class SelectionOverlay: NSView {
+    var capturedFrame: CGImage?
     var onSelection: ((NSPoint, NSPoint) -> Void)?
     var onCancel: (() -> Void)?
     private var start: NSPoint?
@@ -141,18 +142,28 @@ final class SelectionOverlay: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        NSColor.black.withAlphaComponent(0.10).setFill()
-        dirtyRect.fill(using: .copy)
+        // Match the exact still being sampled and keep the full overlay hittable.
+        // The instruction plaque is the only shaded area.
+        if let capturedFrame, let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState()
+            context.interpolationQuality = .none
+            context.draw(capturedFrame, in: bounds)
+            context.restoreGState()
+        }
 
         let instructions = "Drag from the START of the resistor colors to the END of the last band • Esc cancels"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.boldSystemFont(ofSize: 16),
-            .foregroundColor: NSColor.white,
-            .backgroundColor: NSColor.black.withAlphaComponent(0.85)
-        ]
-        let title = NSAttributedString(string: "  \(instructions)  ", attributes: attrs)
-        title.draw(at: NSPoint(x: max(12, bounds.midX - title.size().width / 2),
-                               y: bounds.maxY - 54))
+        let font = NSFont.boldSystemFont(ofSize: 16)
+        let width = (instructions as NSString).size(withAttributes: [.font: font]).width
+        let scale = min(1, max(0.1, bounds.width - 48) / max(1, width))
+        let title = NSAttributedString(string: instructions, attributes: [
+            .font: NSFont.boldSystemFont(ofSize: font.pointSize * scale),
+            .foregroundColor: NSColor.white
+        ])
+        let origin = NSPoint(x: (bounds.midX - title.size().width / 2).rounded(), y: bounds.maxY - 54)
+        let plaque = CGRect(origin: origin, size: title.size()).insetBy(dx: -12, dy: -7)
+        NSColor.black.withAlphaComponent(0.85).setFill()
+        NSBezierPath(roundedRect: plaque, xRadius: 8, yRadius: 8).fill()
+        title.draw(at: origin)
 
         if let start, let end {
             let line = NSBezierPath()

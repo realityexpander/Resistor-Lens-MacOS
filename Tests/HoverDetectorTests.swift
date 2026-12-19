@@ -200,6 +200,8 @@ struct HoverDetectorTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
         _ = NSApplication.shared
+        ManualTests.run(settings: settings, sixBand: fixture(six), repeated: fixture(five),
+                        ambiguous: fixture([.brown, .black, .red, .brown]))
         let panel = SettingsView(settings: settings, registerShortcut: { _, _ in nil },
                                  recordingChanged: { _ in }).makePanel()
         precondition(panel.styleMask.contains(.resizable))

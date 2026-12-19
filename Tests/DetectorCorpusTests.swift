@@ -1,4 +1,4 @@
-// macOS-only black-box regression/audit runner. Uses *unchanged* ColorBandDetector.
+// macOS-only black-box regression/audit runner. Exercises the production ColorBandDetector.
 // Run from project root; see README. The scan profiles are real RGB values (or
 // explicitly labeled synthetic RGB values), reconstructed as a flat image to
 // exercise the same production code path without distributing source photos.
@@ -39,6 +39,7 @@ struct DetectorCorpusTests {
         }
         let corpus = try ScanCorpusLoader.read(path: args[1])
         var audit = ConfidenceAudit()
+        var correctCounts = 0
         var csv = ["id,sourceType,expected,detected,confidenceScores,exactReading"]
         for fixture in corpus.cases {
             guard let image = scanAsImage(fixture.rgbScan) else {
@@ -58,6 +59,10 @@ struct DetectorCorpusTests {
             audit.add(expected: fixture.bands, detected: predictions)
             let exact = fixture.bands.count == predictions.count &&
                 zip(fixture.bands, predictions).allSatisfy { $0 == $1.color }
+            if fixture.bands.count == predictions.count { correctCounts += 1 }
+            if !exact {
+                print("Color mismatch \(fixture.id) \(fixture.bands.map(\.rawValue)) vs \(predictions.map { $0.color.rawValue })")
+            }
             let row = [fixture.id, fixture.kind,
                        fixture.bands.map(\.rawValue).joined(separator: " "),
                        predictions.map { $0.color.rawValue }.joined(separator:" "),
@@ -65,12 +70,16 @@ struct DetectorCorpusTests {
                        String(exact)]
             csv.append(row.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" }.joined(separator:","))
         }
+        print("Band counts: \(correctCounts)/\(corpus.cases.count)")
         print(audit.report(corpusName: corpus.datasetType))
         if args.count >= 3 {
             try (csv.joined(separator:"\n") + "\n").write(toFile:args[2], atomically:true, encoding:.utf8)
             print("Wrote per-case predictions to \(args[2])")
         }
         if corpus.datasetType.lowercased().contains("synthetic") {
+            if corpus.cases.count == 50 {
+                precondition(correctCounts == 50 && audit.exactScans >= 43, "Manual detector regression")
+            }
             print("NOTE: synthetic-only results cannot establish real-photo recognition accuracy.")
         }
     }

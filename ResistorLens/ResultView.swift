@@ -40,13 +40,26 @@ struct BandEntry {
     var fraction: ClosedRange<Double>? = nil
 }
 
+enum ReadingDirection {
+    case forward, backward
+
+    var label: String { self == .forward ? "1 → 2" : "2 → 1" }
+
+    // The mapping works in either direction. Samples always stay in endpoint order.
+    func index(_ index: Int, count: Int) -> Int {
+        self == .forward ? index : count - 1 - index
+    }
+}
+
 @MainActor
 final class ResultState: ObservableObject {
     @Published var bandCount: Int
     @Published private(set) var entries: [BandEntry]
     @Published private(set) var note: String
     @Published private(set) var scanLine: ScanLine
-    private var selectedCount: Int
+    @Published private(set) var selectedCount: Int
+    @Published private var chosenDirection: ReadingDirection?
+    private let initialCount: Int
     let inspection = InspectionSession()
     let capturedCrop: CapturedResistorCrop?
     private let speaker = AVSpeechSynthesizer()
@@ -57,6 +70,7 @@ final class ResultState: ObservableObject {
         self.speechSettings = speechSettings
         self.capturedCrop = crop
         self.scanLine = crop?.originalLine ?? ScanLine(start: .zero, end: .zero)
+        self.initialCount = Self.count(for: detection, preferred: 0)
         self.selectedCount = preferredBandCount
         self.bandCount = Self.count(for: detection, preferred: preferredBandCount)
         self.entries = Self.makeEntries(detection)
@@ -78,8 +92,27 @@ final class ResultState: ObservableObject {
     }
 
     func selectCount(_ value: Int) {
+        guard [0, 4, 5, 6].contains(value), selectedCount != value else { return }
+        cancelPreview()
+        speaker.stopSpeaking(at: .immediate)
         selectedCount = value
-        bandCount = value
+        guard capturedCrop != nil else {
+            bandCount = value == 0 ? initialCount : value
+            return
+        }
+        // Always re-fit across the original span. Transfer corrections only to
+        // the same measured stripe, never to a different stripe at its old index.
+        let corrections = entries.prefix(bandCount).filter(\.manuallyEdited)
+        applyScan(scanLine)
+        for correction in corrections {
+            guard let range = correction.fraction else { continue }
+            let midpoint = (range.lowerBound + range.upperBound) / 2
+            if let index = entries.prefix(bandCount).firstIndex(where: {
+                $0.fraction?.contains(midpoint) == true
+            }) {
+                setColor(correction.color, at: index)
+            }
+        }
     }
 
     // Coalesce rapid pointer events. A drag uses the original endpoints and
@@ -131,26 +164,77 @@ final class ResultState: ObservableObject {
 
     private func applyScan(_ line: ScanLine) {
         guard let crop = capturedCrop else { return }
-        let result = crop.detect(line)
+        let result = crop.detect(line, preferredCount: selectedCount)
         scanLine = line
         entries = Self.makeEntries(result)
         bandCount = Self.count(for: result, preferred: selectedCount)
         note = result.note
     }
 
-    func bandRole(at pixel: CGPoint) -> BandRole? {
+    func bandRole(at pixel: CGPoint, in direction: ReadingDirection = .forward) -> BandRole? {
         guard let fraction = scanLine.fraction(at: pixel),
               let index = entries.prefix(bandCount).firstIndex(where: {
                   $0.fraction?.contains(fraction) == true
               }) else { return nil }
-        return BandRole.at(index, total: bandCount)
+        return BandRole.at(direction.index(index, count: bandCount), total: bandCount)
     }
 
     var currentColors: [BandColor] {
         Array(entries.prefix(bandCount).map(\.color))
     }
 
-    var reading: ResistorReading? { ResistorDecoder.decode(currentColors) }
+    func colors(in direction: ReadingDirection) -> [BandColor] {
+        direction == .forward ? currentColors : Array(currentColors.reversed())
+    }
+
+    func reading(in direction: ReadingDirection) -> ResistorReading? {
+        ResistorDecoder.decode(colors(in: direction))
+    }
+
+    func selectDirection(_ direction: ReadingDirection) {
+        guard reading(in: direction) != nil else { return }
+        speaker.stopSpeaking(at: .immediate)
+        chosenDirection = direction
+    }
+
+    var activeDirection: ReadingDirection {
+        let forward = reading(in: .forward) != nil
+        let backward = reading(in: .backward) != nil
+        if forward != backward { return forward ? .forward : .backward }
+        if let chosenDirection { return chosenDirection }
+        // For two legal codes, a wider gap before the tolerance stripe
+        // is a useful tie-breaker. Ignore small differences in edge placement.
+        if forward {
+            func gap(_ direction: ReadingDirection) -> Double {
+                let tolerance = bandCount == 4 ? 3 : 4
+                let a = direction.index(tolerance - 1, count: bandCount)
+                let b = direction.index(tolerance, count: bandCount)
+                guard let left = entries[min(a, b)].fraction,
+                      let right = entries[max(a, b)].fraction else { return 0 }
+                return right.lowerBound - left.upperBound
+            }
+            if gap(.backward) > gap(.forward) + 0.04 { return .backward }
+        }
+        return .forward
+    }
+
+    var displayColors: [BandColor] { colors(in: activeDirection) }
+    var reading: ResistorReading? { reading(in: activeDirection) }
+
+    func issue(in direction: ReadingDirection) -> String {
+        let colors = colors(in: direction)
+        if colors.contains(.unknown) { return "Choose the uncertain colors below" }
+        for (index, color) in colors.enumerated() {
+            let role = BandRole.at(index, total: bandCount)
+            if index == 0 && (color.digit ?? 0) == 0 {
+                return "\(color.rawValue) cannot be the first digit"
+            }
+            if !role.allowedColors.contains(color) {
+                return "\(color.rawValue) is invalid for \(role.title.lowercased())"
+            }
+        }
+        return "Check the order and band count"
+    }
 
     /// Review counts never convert heuristic confidence into a probability.
     /// Unrecognized bands and manually corrected bands are separate states.
@@ -187,6 +271,8 @@ final class ResultState: ObservableObject {
     }
 
     func reverse() {
+        cancelPreview()
+        speaker.stopSpeaking(at: .immediate)
         scanLine = scanLine.reversed
         let reversed = Array(entries.prefix(bandCount).reversed())
         for index in reversed.indices {
@@ -234,7 +320,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v14 - Screen-image estimate")
+                    Text("v15 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -248,25 +334,13 @@ struct ResultView: View {
                     averageThreshold: settings.averageWarningThreshold,
                     criticalThreshold: settings.criticalBandThreshold
                 )
-                VStack(spacing: 3) {
-                    if let reading = state.reading {
-                        Text(reading.formattedResistance)
-                            .font(.system(size: 38, weight: .bold, design: .rounded))
-                            .minimumScaleFactor(0.6)
-                            .lineLimit(1)
-                            .accessibilityLabel("Estimated resistance: \(reading.formattedResistance)")
-                        Text(reading.formattedTolerance + " tolerance" +
-                             (reading.ppmPerKelvin.map { " • \($0) ppm/K" } ?? ""))
-                            .font(.subheadline)
-                    } else {
-                        Text("Review band colors")
-                            .font(.system(size: 26, weight: .semibold))
-                        Text("Choose valid colors below to calculate resistance")
-                            .foregroundStyle(.secondary)
-                            .font(.subheadline)
-                    }
+                Divider()
+                HStack(spacing: 10) {
+                    DirectionReading(state: state, direction: .forward)
+                    Divider()
+                    DirectionReading(state: state, direction: .backward)
                 }
-                .frame(maxWidth: .infinity, minHeight: 68)
+                .fixedSize(horizontal: false, vertical: true)
 
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -289,7 +363,7 @@ struct ResultView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Decoded resistor · live preview")
                             .font(.headline)
-                        ResistorIllustration(colors: state.currentColors,
+                        ResistorIllustration(colors: state.displayColors,
                                              highContrastEdges: settings.highContrastEdges)
                             .frame(height: 150)
                             .frame(maxWidth: .infinity)
@@ -297,7 +371,7 @@ struct ResultView: View {
                                         in: RoundedRectangle(cornerRadius: 8))
                             .overlay {
                                 ColorInspector(session: state.inspection,
-                                               source: .decoded(state.currentColors, settings.highContrastEdges))
+                                               source: .decoded(state.displayColors, settings.highContrastEdges))
                                     .allowsHitTesting(false)
                             }
                         if warning.shouldWarn {
@@ -317,7 +391,8 @@ struct ResultView: View {
                                 in: RoundedRectangle(cornerRadius: 12))
                 }
 
-                Picker("Number of bands", selection: Binding(get: { state.bandCount }, set: state.selectCount)) {
+                Picker("Number of bands", selection: Binding(get: { state.selectedCount }, set: state.selectCount)) {
+                    Text(state.selectedCount == 0 ? "Auto · \(state.entries.prefix(state.bandCount).filter { $0.fraction != nil }.count) found" : "Auto").tag(0)
                     Text("4 bands").tag(4)
                     Text("5 bands").tag(5)
                     Text("6 bands").tag(6)
@@ -344,20 +419,22 @@ struct ResultView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Band editor").font(.headline)
+                        Text(state.activeDirection.label).font(.subheadline.bold())
                         Spacer()
                         Text("Hold Option over Sample or Standard to inspect a color.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
-                    ForEach(0..<state.bandCount, id: \.self) { index in
-                        let role = BandRole.at(index, total: state.bandCount)
+                    ForEach(0..<state.bandCount, id: \.self) { position in
+                        let index = state.activeDirection.index(position, count: state.bandCount)
+                        let role = BandRole.at(position, total: state.bandCount)
                         let color = state.entries[index].color
 
                         HStack(spacing: 12) {
                             BandSwatches(entry: state.entries[index], role: role, session: state.inspection)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Band \(index + 1) · \(role.title)")
+                                Text("Band \(position + 1) · \(role.title)")
                                     .font(.subheadline.weight(.medium))
                                 Text(state.confidenceLabel(for: index))
                                     .font(.caption)
@@ -373,7 +450,7 @@ struct ResultView: View {
 
                             Spacer(minLength: 6)
 
-                            Picker("Band \(index + 1) \(role.title)", selection: Binding(
+                            Picker("Band \(position + 1) \(role.title)", selection: Binding(
                                 get: { state.entries[index].color },
                                 set: { state.setColor($0, at: index) }
                             )) {
@@ -388,7 +465,7 @@ struct ResultView: View {
                             .labelsHidden()
                             .pickerStyle(.menu)
                             .frame(width: 200, alignment: .trailing)
-                            .accessibilityLabel("Band \(index + 1), \(role.title), \(state.confidenceLabel(for: index))")
+                            .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -425,6 +502,73 @@ struct ResultView: View {
         }
         .frame(minWidth: 710, minHeight: 620)
         .onExitCommand { NSApp.keyWindow?.close() }
+    }
+}
+
+private struct DirectionReading: View {
+    @ObservedObject var state: ResultState
+    let direction: ReadingDirection
+
+    private func badge(_ number: Int) -> some View {
+        Text("\(number)")
+            .font(.system(size: 12, weight: .black))
+            .foregroundStyle(.black)
+            .frame(width: 20, height: 20)
+            .background(number == 1 ? Color.yellow : Color.cyan, in: Circle())
+            .overlay(Circle().stroke(.black, lineWidth: 1.5))
+            .overlay(Circle().stroke(.white, lineWidth: 1).padding(-1.5))
+    }
+
+    var body: some View {
+        let reading = state.reading(in: direction)
+        let selected = reading != nil && direction == state.activeDirection
+        let incomplete = state.currentColors.contains(.unknown)
+        let value = reading?.formattedResistance ?? (incomplete ? "Review band colors" : "Invalid order")
+        let detail = reading.map { result in
+            result.formattedTolerance + " tolerance" +
+                (result.ppmPerKelvin.map { " • \($0) ppm/K" } ?? "")
+        } ?? state.issue(in: direction)
+        Button {
+            state.selectDirection(direction)
+        } label: {
+            VStack(spacing: 4) {
+                Text(value)
+                    .font(.system(size: reading == nil ? 26 : 38, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.58)
+                    .frame(height: 44)
+                Text(detail)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                HStack(spacing: 9) {
+                    badge(direction == .forward ? 1 : 2)
+                    Image(systemName: "arrow.right").font(.headline)
+                    badge(direction == .forward ? 2 : 1)
+                }
+                .padding(.top, 6)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(10)
+            .contentShape(Rectangle())
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.accentColor, lineWidth: 1.5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.headline).foregroundStyle(Color.accentColor).padding(8)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(reading == nil)
+        .help(reading == nil ? detail : "Use this direction for the preview, band editor, Copy and Speak")
+        .accessibilityLabel("\(direction.label), \(value), \(detail)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

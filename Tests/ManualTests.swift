@@ -1,0 +1,148 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+enum ManualTests {
+    // Reconstruct only the sampled RGB profiles. The cursor, endpoint labels,
+    // cyan line and screenshot UI are deliberately absent from these pixels.
+    private static func reportedCapture() -> CapturedResistorCrop {
+        let file = try! String(contentsOfFile: "Fixtures/manual_four_band_profiles.txt", encoding: .utf8)
+        var rows: [Int: [[UInt8]]] = [:]
+        for line in file.split(separator: "\n") where !line.hasPrefix("#") {
+            let fields = line.split(separator: " ")
+            let row = Int(fields[0])!
+            rows[row] = fields.dropFirst().map { field in
+                let value = Int(field, radix: 16)!
+                return [UInt8(value >> 16), UInt8((value >> 8) & 255), UInt8(value & 255), 255]
+            }
+        }
+        let indices = rows.keys.sorted()
+        let width = 342, height = 300
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(width * height * 4)
+        for y in 0..<height {
+            let closest = indices.min { abs($0 - y) < abs($1 - y) }!
+            let profile = rows[closest]!
+            for x in 0..<width {
+                let i = min(profile.count - 1, max(0, (x - 10 + 1) / 3))
+                pixels += (150...274).contains(y) ? profile[i] : [245, 245, 245, 255]
+            }
+        }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                       CGBitmapInfo.byteOrder32Big.rawValue),
+                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        return CapturedResistorCrop(image: image, scanStartX: 10.0 / 342, scanEndX: 331.0 / 342)
+    }
+
+    static func run(settings: AppSettings, sixBand: CGImage, repeated: CGImage, ambiguous: CGImage) {
+        var failures = 0
+        func check(_ ok: Bool, _ message: String = "", line: Int = #line) {
+            if !ok {
+                print("FAIL ManualTests.swift:\(line) \(message)")
+                failures += 1
+            }
+        }
+        defer { precondition(failures == 0, "Manual capture regression") }
+
+        let report = reportedCapture()
+        let expected: [BandColor] = [.gold, .red, .black, .red]
+        for y in [163, 181, 202, 220, 235, 266] {
+            let line = ScanLine(start: CGPoint(x: 10, y: y), end: CGPoint(x: 331, y: y == 163 ? y + 3 : y))
+            for path in [line, line.reversed] {
+                let result = report.detect(path)
+                let colors = result.bands.map(\.color)
+                let detail = "y=\(y) \(colors.map(\.rawValue)) \(result.bands.compactMap { $0.sample?.hex })"
+                check(colors.count == 4, detail)
+                check(colors == (path == line ? expected : Array(expected.reversed())), detail)
+                let model = ResultState(detection: result, crop: report, speechSettings: settings)
+                check(model.reading?.ohms == 2_000 && model.reading?.tolerancePercent == 5, detail)
+                check(model.activeDirection == (path == line ? .backward : .forward), detail)
+                check(model.issue(in: path == line ? .forward : .backward) == "Gold cannot be the first digit")
+            }
+        }
+        // A requested count is a constraint, not permission to invent colors.
+        let center = ScanLine(start: CGPoint(x: 10, y: 220), end: CGPoint(x: 331, y: 220))
+        let forced = report.detect(center, preferredCount: 6)
+        check(forced.bands.count == 4)
+        let model = ResultState(detection: forced, crop: report, preferredBandCount: 6, speechSettings: settings)
+        model.remeasure(center)
+        check(model.reading == nil && model.entries[5].confidencePercent == nil)
+        model.selectCount(0)
+        check(model.bandCount == 4 && model.currentColors == expected && model.activeDirection == .backward)
+        let gold = CGPoint(x: 39, y: 220)
+        check(model.bandRole(at: gold, in: model.activeDirection) == .tolerance)
+        model.reverse()
+        check(model.activeDirection == .forward && model.reading?.ohms == 2_000)
+        check(model.scanLine == center.reversed)
+        let blank = ScanLine(start: CGPoint(x: 10, y: 60), end: CGPoint(x: 331, y: 60))
+        check(report.detect(blank).bands.isEmpty)
+        if failures == 0 { print("PASS manual four-as-six regression: six heights, both directions, glare, blank line, missing bands") }
+
+        func make(_ image: CGImage) -> ResultState {
+            let crop = CapturedResistorCrop(image: image, scanStartX: 0.2, scanEndX: 0.8)
+            let detection = crop.detect(crop.originalLine)
+            return ResultState(detection: detection, crop: crop, speechSettings: settings)
+        }
+        let both = make(ambiguous)
+        check(both.reading(in: .forward)?.ohms == 1000 && both.reading(in: .backward)?.ohms == 12)
+        let endpoints = both.scanLine
+        both.selectDirection(.backward)
+        check(both.scanLine == endpoints && both.reading?.ohms == 12)
+        check(both.displayColors == [.brown, .red, .black, .brown])
+        both.setColor(.orange, at: 2)
+        check(both.reading(in: .forward)?.ohms == 10_000 && both.reading?.ohms == 13)
+        both.setColor(.gold, at: 3)
+        check(both.activeDirection == .forward && both.reading(in: .backward) == nil)
+        both.selectDirection(.backward)
+        check(both.activeDirection == .forward && both.reading?.ohms == 10_000)
+        both.setColor(.brown, at: 3)
+        check(both.activeDirection == .backward)
+        if failures == 0 { print("PASS manual dual readings, selection, overrides and invalid directions") }
+
+        let five = make(repeated)
+        check(five.currentColors == HoverDetectorTests.five && five.reading?.ohms == 10_000)
+        five.setColor(.silver, at: 4)
+        five.selectCount(4)
+        check(five.currentColors.last == .silver && five.entries[3].manuallyEdited)
+        check(five.entries[3].fraction?.contains(1) == true)
+        five.selectCount(0)
+        check(five.bandCount == 5 && five.entries[4].manuallyEdited)
+        let six = make(sixBand)
+        check(six.currentColors == HoverDetectorTests.six && six.reading?.ppmPerKelvin == 50)
+        for n in [4, 5, 6, 0] {
+            six.selectCount(n)
+            check(six.bandCount == (n == 0 ? 6 : n))
+            check(six.entries[0].fraction?.contains(0) == true)
+            check(six.entries[six.bandCount - 1].fraction?.contains(1) == true,
+                  "Lost final stripe at count \(n): \(six.currentColors)")
+        }
+        check(six.currentColors == HoverDetectorTests.six)
+        if failures == 0 { print("PASS manual genuine 5/6, repeated digits, full-line refits and correction tracking") }
+
+        // Render a known white frame under the actual manual capture overlay.
+        let width = 900, height = 280
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(rect)
+        let overlay = SelectionOverlay(frame: rect)
+        overlay.capturedFrame = context.makeImage()
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(rect)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        overlay.draw(rect)
+        NSGraphicsContext.restoreGraphicsState()
+        let rendered = ImagePixels(image: context.makeImage()!)!
+        check(rendered.color(x: 450, y: 170).hex == "#FFFFFF")
+        check(rendered.color(x: 10, y: 44).hex == "#FFFFFF")
+        let dark = (100..<800).filter { rendered.color(x: $0, y: 44).r < 100 }
+        check(dark.count > 100, "Instruction background missing")
+        if failures == 0 { print("PASS manual capture plaque and undimmed surroundings") }
+    }
+}

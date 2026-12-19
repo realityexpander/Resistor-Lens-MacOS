@@ -17,7 +17,7 @@ enum InspectionSource {
             guard map.imageRect.contains(p) else { return nil }
             let pixel = map.pixel(p)
             guard let value = crop.sample(at: pixel) else { return nil }
-            return ColorReading(value, role: state.bandRole(at: pixel))
+            return ColorReading(value, role: state.bandRole(at: pixel, in: state.activeDirection))
 
         case let .decoded(colors, contrast):
             guard let value = cache.sample(at: p, size: size, scale: scale, colors: colors,

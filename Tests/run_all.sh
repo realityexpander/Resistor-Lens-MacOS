@@ -30,7 +30,7 @@ if [ "$(uname -s)" = 'Darwin' ]; then
     ResistorLens/ResistorArtwork.swift ResistorLens/SourceCropView.swift ResistorLens/ResultView.swift \
     ResistorLens/HoverController.swift ResistorLens/ScreenCapture.swift ResistorLens/GlobalHotKey.swift \
     ResistorLens/SettingsView.swift ResistorLens/EscapeClosingPanel.swift ResistorLens/SelectionOverlay.swift \
-    Tests/ColorInspectionTests.swift Tests/HoverDetectorTests.swift -o "$WORK/hover"
+    Tests/ColorInspectionTests.swift Tests/ManualTests.swift Tests/HoverDetectorTests.swift -o "$WORK/hover"
   "$WORK/hover"
   echo '=== Production ColorBandDetector on 50 synthetic RGB scan images ==='
   swiftc -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift \

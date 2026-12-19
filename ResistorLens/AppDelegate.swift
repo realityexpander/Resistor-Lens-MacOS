@@ -259,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "Resistor Radar"
         alert.informativeText = """
-        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Press F in the result window to flip the endpoints. Hold Option over the captured image, decoded resistor or either band swatch to inspect a color. Option-drag the captured image to pan.
+        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Select a reading to use it for the preview, band editor, Copy and Speak. Use Auto or select a band count to rescan the whole line. Press F in the result window to flip the endpoints. Hold Option over the captured image, decoded resistor or either band swatch to inspect a color. Option-drag the captured image to pan.
 
         Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
 
@@ -315,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         overlay.acceptsMouseMovedEvents = true
 
         let view = SelectionOverlay(frame: CGRect(origin: .zero, size: screen.frame.size))
+        view.capturedFrame = image
         view.onCancel = { [weak self] in self?.closeSelection() }
         view.onSelection = { [weak self] start, end in
             guard let self else { return }
@@ -322,8 +323,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let crop = ResistorCrop.make(image: image, screenFrame: screen.frame,
                                          from: start, to: end)
             // The original line and every adjustment sample the same displayed pixels.
-            let detection = crop.map { $0.detect($0.originalLine) } ??
-                ColorBandDetector.detect(image: image, screenFrame: screen.frame, from: start, to: end)
+            let preferred = self.settings.preferredBandCount
+            let detection = crop.map { $0.detect($0.originalLine, preferredCount: preferred) } ??
+                ColorBandDetector.detect(image: image, screenFrame: screen.frame, from: start, to: end,
+                                         preferredCount: preferred)
             self.showResult(detection, crop: crop, on: screen, near: end)
         }
         overlay.contentView = view

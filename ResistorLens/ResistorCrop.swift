@@ -74,10 +74,11 @@ extension CapturedResistorCrop {
                  end: CGPoint(x: scanEndX * pixelSize.width, y: pixelSize.height / 2))
     }
 
-    func detect(_ line: ScanLine) -> DetectionResult {
+    func detect(_ line: ScanLine, preferredCount: Int = 0) -> DetectionResult {
         guard let pixels else {
             return DetectionResult(bands: [], note: "Could not read the captured pixels.")
         }
-        return ColorBandDetector.detect(pixels: pixels, pixelStart: line.start, pixelEnd: line.end)
+        return ColorBandDetector.detect(pixels: pixels, pixelStart: line.start, pixelEnd: line.end,
+                                        preferredCount: preferredCount)
     }
 }

@@ -95,22 +95,14 @@ struct ImagePixels {
     }
 }
 
-private struct BandRegion {
-    let begin: Int
-    let end: Int
-    let color: BandColor
-    let score: Double
-    let confidencePercent: Int
-}
-
-/// Lightweight clustering, deliberately not advertised as a machine-vision certainty.
-/// Real photos, reflective bands, low-resolution images and textured backgrounds
-/// require manual review. Keep the independent human-editable band controls.
+/// Manual scans compare painted stripes across parallel rows. Hover keeps
+/// its own localization and shares the same unmodified reference swatches.
 enum ColorBandDetector {
     static func detect(image: CGImage,
                        screenFrame: CGRect,
                        from start: CGPoint,
-                       to end: CGPoint) -> DetectionResult {
+                       to end: CGPoint,
+                       preferredCount: Int = 0) -> DetectionResult {
         guard screenFrame.width > 0, screenFrame.height > 0 else {
             return DetectionResult(bands: [], note: "Choose a line on an active screen.")
         }
@@ -118,151 +110,267 @@ enum ColorBandDetector {
             CGPoint(x: (p.x - screenFrame.minX) * CGFloat(image.width) / screenFrame.width,
                     y: (screenFrame.maxY - p.y) * CGFloat(image.height) / screenFrame.height)
         }
-        return detect(image: image, pixelStart: pixel(start), pixelEnd: pixel(end))
+        return detect(image: image, pixelStart: pixel(start), pixelEnd: pixel(end), preferredCount: preferredCount)
     }
 
-    static func detect(image: CGImage, pixelStart start: CGPoint, pixelEnd end: CGPoint) -> DetectionResult {
+    static func detect(image: CGImage, pixelStart start: CGPoint, pixelEnd end: CGPoint,
+                       preferredCount: Int = 0) -> DetectionResult {
         guard let pixels = ImagePixels(image: image) else {
             return DetectionResult(bands: [], note: "Image could not be read. Choose the colors manually.")
         }
 
-        return detect(pixels: pixels, pixelStart: start, pixelEnd: end)
+        return detect(pixels: pixels, pixelStart: start, pixelEnd: end, preferredCount: preferredCount)
     }
 
-    /// A crop reuses its decoded RGBA buffer throughout a drag.
-    static func detect(pixels: ImagePixels, pixelStart start: CGPoint, pixelEnd end: CGPoint) -> DetectionResult {
-        let length = hypot(end.x - start.x, end.y - start.y)
-        guard length > 15 else {
+    // Every probe uses the same normalized coordinate system, independent of
+    // display scale, crop rotation and drag direction. Fractions remain in 1→2 order.
+    private static let sampleCount = 360
+
+    private struct Stripe {
+        let row: Int
+        let start: Int
+        let end: Int
+        let sample: RGB
+        let contrast: Double
+        let edge: Double
+        var center: Int { (start + end) / 2 }
+        var strength: Double { min(edge, contrast) }
+    }
+
+    private struct Candidate {
+        let band: BandEstimate
+        let center: Double
+        let width: Double
+        let quality: Double
+    }
+
+    /// Reuse the crop's pixel buffer. Neither the guide nor the endpoint badges
+    /// are rendered into that buffer, even during a live drag.
+    static func detect(pixels: ImagePixels, pixelStart start: CGPoint, pixelEnd end: CGPoint,
+                       preferredCount: Int = 0) -> DetectionResult {
+        let dx = Double(end.x - start.x), dy = Double(end.y - start.y)
+        let length = hypot(dx, dy)
+        guard length.isFinite, length > 15 else {
             return DetectionResult(bands: [], note: "Draw a longer line across all the bands.")
         }
-        let n = 360
-        let dx = Double(end.x - start.x)
-        let dy = Double(end.y - start.y)
-        let magnitude = max(hypot(dx, dy), 1)
-        let normalX = -dy / magnitude
-        let normalY = dx / magnitude
-
-        let samples: [RGB] = (0..<n).map { index in
-            let t = Double(index) / Double(n - 1)
-            let x = Double(start.x) + dx * t
-            let y = Double(start.y) + dy * t
-            // Sample a narrow strip around the line to reduce jagged-edge noise.
-            return RGB.average((-2...2).map { offset in
-                pixels.color(x: Int((x + Double(offset) * normalX).rounded()),
-                             y: Int((y + Double(offset) * normalY).rounded()))
-            })
-        }
-
-        let labs = samples.map(\.lab)
-        let clusters = kMeans(labs, k: 7)
-        guard !clusters.centers.isEmpty else {
-            return DetectionResult(bands: [], note: "No color groups were found.")
-        }
-        let counts = clusters.centers.indices.map { id in clusters.labels.filter { $0 == id }.count }
-        let background = counts.indices.max(by: { counts[$0] < counts[$1] }) ?? 0
-        let baseLab = clusters.centers[background]
-
-        // A tiny 5-sample majority filter removes isolated antialiased pixels.
-        let labels: [Int] = clusters.labels.indices.map { i in
-            let lower = max(0, i - 2), upper = min(n - 1, i + 2)
-            let window = Array(clusters.labels[lower...upper])
-            return clusters.centers.indices.max(by: { id0, id1 in
-                window.filter { $0 == id0 }.count < window.filter { $0 == id1 }.count
-            }) ?? clusters.labels[i]
-        }
-
-        var regions: [BandRegion] = []
-        var cursor = 0
-        while cursor < n {
-            let group = labels[cursor]
-            var next = cursor + 1
-            while next < n && labels[next] == group { next += 1 }
-            let size = next - cursor
-            let contrast = clusters.centers[group].distance(to: baseLab)
-            if group != background && size >= 4 && contrast >= 15 {
-                // Use interior pixels so that transition antialiasing does not
-                // skew the approximate color toward the resistor's body.
-                let edge = min(3, size / 5)
-                let region = Array(samples[(cursor + edge)..<(next - edge)])
-                let classification = classify(region: region,
-                                              contrast: contrast,
-                                              size: size)
-                if classification.color != .unknown {
-                    regions.append(BandRegion(begin: cursor, end: next,
-                                              color: classification.color,
-                                              score: contrast * sqrt(Double(size)),
-                                              confidencePercent: classification.confidence))
-                }
+        // Include close neighbors for thin parts, and farther rows to
+        // recover bands that disappear in a broad specular highlight.
+        let radius = max(3, min(length * 0.207, Double(min(pixels.width, pixels.height)) * 0.45))
+        let offsets = [0, max(1, radius * 0.16), max(2, radius * 0.56), radius]
+        var probes: [[Stripe]] = []
+        for row in -3...3 {
+            let offset = row < 0 ? -offsets[-row] : offsets[row]
+            let x = Double(start.x) - dy * offset / length
+            let y = Double(start.y) + dx * offset / length
+            // Don't count a row of clamped boundary pixels as independent support.
+            guard min(x, x + dx) >= -0.5, max(x, x + dx) < Double(pixels.width) + 0.5,
+                  min(y, y + dy) >= -0.5, max(y, y + dy) < Double(pixels.height) + 0.5 else { continue }
+            var samples: [RGB] = []
+            samples.reserveCapacity(sampleCount)
+            for i in 0..<sampleCount {
+                let t = Double(i) / Double(sampleCount - 1)
+                samples.append(pixels.color(x: Int((x + dx * t).rounded()),
+                                            y: Int((y + dy * t).rounded())))
             }
-            cursor = next
+            let stripes = findStripes(samples, row: row)
+            if stripes.count >= 2 { probes.append(stripes) }
         }
-
-        // Join adjacent shades of the *same* band. Do not cross body gaps:
-        // two separated bands are permitted to be the same color.
-        var merged: [BandRegion] = []
-        for band in regions {
-            if let previous = merged.last,
-               previous.end == band.begin && previous.color == band.color {
-                merged[merged.count - 1] = BandRegion(begin: previous.begin, end: band.end,
-                                                         color: band.color,
-                                                         score: max(previous.score, band.score),
-                                                         confidencePercent: Int((Double(previous.confidencePercent) + Double(band.confidencePercent)) / 2))
-            } else {
-                merged.append(band)
-            }
-        }
-
-        // If there are many noisy candidates, keep the six strongest bands and
-        // keep their left-to-right ordering. The result is still an *estimate*.
-        if merged.count > 6 {
-            merged = Array(merged.sorted(by: { $0.score > $1.score }).prefix(6))
-                .sorted(by: { $0.begin < $1.begin })
-        }
-        let estimates = merged.map { band -> BandEstimate in
-            let edge = min(3, (band.end - band.begin) / 5)
-            let interior = samples[(band.begin + edge)..<(band.end - edge)]
-            let extent = Double(band.begin) / Double(n)...Double(band.end) / Double(n)
-            return BandEstimate(color: band.color, confidencePercent: band.confidencePercent,
-                                sample: RGB.average(Array(interior)), fraction: extent)
-        }
-        let message: String
-        if (4...6).contains(estimates.count) {
-            message = "Estimated \(estimates.count) bands. Verify every color, especially brown/red and gold/yellow."
+        let candidates = align(probes)
+        let forced = (4...6).contains(preferredCount)
+        let bands = fit(candidates, count: forced ? preferredCount : 0)
+        let n = bands.count
+        let note: String
+        if n < (forced ? preferredCount : 4) {
+            note = "Found \(n) supported bands. Adjust the line or complete the uncertain colors in the band editor."
+        } else if forced {
+            note = "Fitted \(n) bands across the full line. Select Auto to estimate the band count again."
         } else {
-            message = "Detected \(estimates.count) candidate bands. Select 4, 5, or 6 bands and correct the colors."
+            note = "Estimated \(n) bands. Select a reading for the preview, editor, Copy and Speak."
         }
-        return DetectionResult(bands: estimates, note: message)
+        return DetectionResult(bands: bands, note: note)
     }
 
-    private static func kMeans(_ samples: [Lab], k: Int) -> (centers: [Lab], labels: [Int]) {
-        guard let first = samples.first else { return ([], []) }
-        var centers: [Lab] = [first]
-        while centers.count < min(k, samples.count) {
-            let next = samples.max(by: { a, b in
-                let da = centers.map { a.distance(to: $0) }.min() ?? 0
-                let db = centers.map { b.distance(to: $0) }.min() ?? 0
-                return da < db
-            }) ?? first
-            if (centers.map { next.distance(to: $0) }.min() ?? 0) < 4 { break }
-            centers.append(next)
-        }
-        var labels = Array(repeating: 0, count: samples.count)
-        for _ in 0..<12 {
-            for (index, sample) in samples.enumerated() {
-                labels[index] = centers.indices.min(by: {
-                    sample.distance(to: centers[$0]) < sample.distance(to: centers[$1])
-                }) ?? 0
+    // Smooth high-frequency noise and estimate the body separately on each row.
+    // A change in either luminance or chroma can be an edge. A stripe needs two
+    // edges except at the endpoints, which may be inside the first/last band.
+    private static func findStripes(_ samples: [RGB], row: Int) -> [Stripe] {
+        let last = samples.count - 1
+        var smooth: [RGB] = []
+        smooth.reserveCapacity(samples.count)
+        for i in samples.indices {
+            var r = 0.0, g = 0.0, b = 0.0
+            for k in (i - 2)...(i + 2) {
+                let c = samples[max(0, min(last, k))]
+                r += c.r
+                g += c.g
+                b += c.b
             }
-            for id in centers.indices {
-                let group = samples.indices.filter { labels[$0] == id }
-                guard !group.isEmpty else { continue }
-                let inverse = 1.0 / Double(group.count)
-                centers[id] = Lab(l: group.reduce(0.0) { $0 + samples[$1].l } * inverse,
-                                  a: group.reduce(0.0) { $0 + samples[$1].a } * inverse,
-                                  b: group.reduce(0.0) { $0 + samples[$1].b } * inverse)
+            smooth.append(RGB(r: r / 5, g: g / 5, b: b / 5))
+        }
+        func median(_ channel: KeyPath<RGB, Double>) -> Double {
+            let sorted = smooth.map { $0[keyPath: channel] }.sorted()
+            return (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+        }
+        let body = RGB(r: median(\.r), g: median(\.g), b: median(\.b)).lab
+        let curve = smooth.map(\.lab)
+        let signal = curve.map { $0.distance(to: body) }
+        var result: [Stripe] = []
+        var cursor = 0
+        while cursor <= last {
+            guard signal[cursor] >= 8 else { cursor += 1; continue }
+            var lo = cursor, hi = cursor
+            var peak = signal[cursor]
+            // Close tiny holes in a painted stripe, retaining real body gaps
+            // even if the ink on both sides has the same color.
+            cursor += 1
+            while cursor <= last && cursor - hi <= 3 {
+                if signal[cursor] >= 8 {
+                    hi = cursor
+                    peak = max(peak, signal[cursor])
+                }
+                cursor += 1
+            }
+            guard peak >= 9 else { continue }
+            let halfHeight = peak * 0.52
+            while signal[lo] < halfHeight { lo += 1 }
+            while signal[hi] < halfHeight { hi -= 1 }
+            let width = hi - lo + 1
+            guard (4...67).contains(width) else { continue }
+            let delta = min(7, max(2, width / 3))
+            var edge = peak
+            if lo > 3 {
+                edge = min(edge, curve[max(0, lo - delta)].distance(to: curve[lo + delta]))
+            }
+            if hi < last - 3 {
+                edge = min(edge, curve[hi - delta].distance(to: curve[min(last, hi + delta)]))
+            }
+            guard edge >= 4 else { continue }
+            let center = samples[(lo + width / 4)...(hi - width / 4)]
+            result.append(Stripe(row: row, start: lo, end: hi, sample: RGB.average(Array(center)),
+                                 contrast: peak, edge: edge))
+        }
+        return result
+    }
+
+    // Keep rows that agree with the target near the pointer. An adjacent
+    // component, lead or reflection on a single row must not supply extra bands.
+    private static func align(_ probes: [[Stripe]]) -> [Candidate] {
+        let tolerance = 14 // just under 4% of the line
+        guard let anchor = probes.filter({ $0.count >= 3 }).min(by: {
+            abs($0[0].row) < abs($1[0].row)
+        }) else { return [] }
+        let matching = probes.filter { row in
+            row.filter { item in
+                anchor.contains { abs($0.center - item.center) <= tolerance }
+            }.count >= 2
+        }
+        guard matching.count > 1 || anchor[0].row == 0 else { return [] }
+        var pool = matching.flatMap { $0 }.sorted { $0.strength > $1.strength }
+        var result: [Candidate] = []
+        while let seed = pool.first {
+            var seen = Set<Int>()
+            var group: [Stripe] = []
+            for stripe in pool where abs(stripe.center - seed.center) <= tolerance {
+                if seen.insert(stripe.row).inserted { group.append(stripe) }
+            }
+            pool.removeAll { abs($0.center - seed.center) <= tolerance }
+            guard group.count >= min(matching.count, 2) else { continue }
+            let start = group.map(\.start).sorted()[group.count / 2]
+            let end = group.map(\.end).sorted()[group.count / 2]
+            let scale = Double(sampleCount - 1)
+            let fraction = (Double(start) / scale)...(Double(end) / scale)
+            // Combine the best-supported interiors. Rows washed out by a
+            // highlight still contribute position but do not bleach the sample.
+            let strong = group.prefix(3).filter { $0.strength >= seed.strength * 0.68 }
+            let ink = strong.map(\.sample)
+            let sample = RGB.average(ink)
+            let width = end - start + 1
+            let match = classify(region: ink, contrast: seed.contrast, size: width)
+            let support = Double(group.count) / Double(matching.count)
+            let quality = min(1, support * 1.25) * 0.6 + min(1, seed.strength / 18) * 0.4
+            let color = pigment(sample, nearest: match.color)
+            let uncertain = color != match.color || group.count == 1 || seed.contrast < 15
+            let score = Int((Double(match.confidence) * (0.65 + 0.35 * quality)).rounded())
+            let band = BandEstimate(color: color, confidencePercent: max(10, min(uncertain ? 55 : 98, score)),
+                                    sample: sample, fraction: fraction)
+            result.append(Candidate(band: band, center: Double(start + end) / 2,
+                                    width: Double(width), quality: quality))
+        }
+        // Bound the layout search cost when dragging over a noisy background.
+        return result.sorted { $0.quality > $1.quality }.prefix(10).sorted { $0.center < $1.center }
+    }
+
+    // Hue is more stable than absolute lightness in the shadow of the cylinder.
+    // Keep the measured RGB unchanged for inspection and flag ambiguous matches.
+    private static func pigment(_ c: RGB, nearest: BandColor) -> BandColor {
+        let high = max(c.r, c.g, c.b)
+        let spread = high - min(c.r, c.g, c.b)
+        if high < 96 && spread < 28 { return .black }
+        if c.r > 84, c.r - c.g > 40, abs(c.g - c.b) < spread * 0.24 { return .red }
+        if c.r > 145, c.r > c.g, c.g > c.b, spread > 90 {
+            let hue = (c.g - c.b) / spread
+            if (0.79...1).contains(hue) { return .yellow }
+            if (0.31...0.53).contains(hue) { return .orange }
+        }
+        return nearest
+    }
+
+    // Try whole layouts, with a separate score for each orientation. A pale
+    // metallic stripe may be much closer to tan ceramic than to a flat gold
+    // swatch. Require a separated tolerance position and warm ink for that cue.
+    private static func evaluate(_ layout: [Candidate]) -> (score: Double, bands: [BandEstimate]) {
+        var bands = layout.map(\.band)
+        let tolerance = layout.count == 4 ? 3 : 4
+        let gaps = (1..<layout.count).map { layout[$0].center - layout[$0 - 1].center }
+        let pitch = gaps.prefix(tolerance - 1).reduce(0, +) / Double(tolerance - 1)
+        let separated = gaps[tolerance - 1] > 1.34 * pitch
+        let end = bands[tolerance]
+        if separated, let sample = end.sample, sample.r > 155,
+           (12...65).contains(sample.r - sample.g), sample.g - sample.b > 15,
+           sample.r - sample.b < 100, end.color != .gold, end.confidencePercent < 75 {
+            bands[tolerance] = BandEstimate(color: .gold, confidencePercent: min(50, end.confidencePercent),
+                                            sample: sample, fraction: end.fraction)
+        }
+        let valid = ResistorDecoder.decode(bands.map(\.color)) != nil
+        var score = valid ? 0.48 : 0.0
+        if separated { score += 0.15 }
+        for gap in gaps.prefix(tolerance - 1) {
+            score -= min(0.48, abs(gap / max(1, pitch) - 1) * 0.68)
+        }
+        return (score, bands)
+    }
+
+    private static func fit(_ candidates: [Candidate], count: Int) -> [BandEstimate] {
+        guard candidates.count >= 4 else { return candidates.map(\.band) }
+        var bestScore = -Double.infinity
+        var best: [BandEstimate] = []
+        let target = min(count, candidates.count)
+        // At most ten verified candidates. Enumerate 4/5/6-band subsets, or
+        // only the requested size. A count override never takes a prefix.
+        for mask in 0..<(1 << candidates.count) {
+            let n = mask.nonzeroBitCount
+            guard (4...6).contains(n), target == 0 || n == target else { continue }
+            let row = candidates.indices.compactMap { (mask & (1 << $0)) != 0 ? candidates[$0] : nil }
+            let widths = row.map(\.width).sorted()
+            let width = widths[n / 2]
+            var score = (row[n - 1].center - row[0].center) / Double(sampleCount) * 5
+            for i in row.indices {
+                // Charge for each extra stripe so a faint edge on a single
+                // shoulder cannot win simply because six terms beat four.
+                score += (row[i].quality - 0.60) * 2.6
+                let ratio = row[i].width / width
+                if ratio < 0.4 || ratio > 2.2 { score -= 0.65 }
+                if i > 0 && row[i].center - row[i - 1].center < 1.2 * width { score -= 1.1 }
+            }
+            let forward = evaluate(row)
+            let backward = evaluate(Array(row.reversed()))
+            score += max(forward.score, backward.score)
+            if score > bestScore {
+                bestScore = score
+                best = forward.score >= backward.score ? forward.bands : Array(backward.bands.reversed())
             }
         }
-        return (centers, labels)
+        return best
     }
 
     // Representative sRGB swatches, not calibrated real-world pigment samples.
