@@ -64,7 +64,8 @@ final class GlobalHotKey {
     func isRegistered(_ action: ShortcutAction) -> Bool { entries[action] != nil }
 
     /// Suspend both shortcuts while the user is recording a replacement.
-    func suspend() {\n        enableEscape(false)
+    func suspend() {
+        enableEscape(false)
         for entry in entries.values { UnregisterEventHotKey(entry.ref) }
         entries.removeAll()
     }
