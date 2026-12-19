@@ -10,23 +10,19 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Expand the v8 project
-        run: unzip -q ResistorLens_macOS_v8.zip
       - name: Compile universal macOS app
-        working-directory: ResistorLens_v8
         run: |
           xcodebuild -project ResistorLens.xcodeproj -target ResistorLens -configuration Release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY="-" CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/products" build
           app="$RUNNER_TEMP/products/ResistorLens.app"
           lipo "$app/Contents/MacOS/ResistorLens" -verify_arch arm64 x86_64
           test -s "$app/Contents/Resources/ResistorLens.icns"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "8"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "9"
           codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorLens-v8.zip"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorLens-v9.zip"
       - name: Test decoding, magnifier, hover detection and confidence
-        working-directory: ResistorLens_v8
         run: bash Tests/run_all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ResistorLens-macOS-v8
-          path: ResistorLens-v8.zip
+          name: ResistorLens-macOS-v9
+          path: ResistorLens-v9.zip
           if-no-files-found: error
