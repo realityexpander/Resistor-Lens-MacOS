@@ -4,7 +4,7 @@ import SwiftUI
 private struct HoverCard: View {
     let result: HoverReading
     let warn: Bool
-    let shortcut: String
+    let spaceAvailable: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -30,12 +30,14 @@ private struct HoverCard: View {
                     .padding(4).background(.yellow, in: RoundedRectangle(cornerRadius: 4))
             }
             HStack {
-                if !shortcut.isEmpty {
-                    Text(shortcut).bold().padding(4).background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                    Text("Next match")
+                if spaceAvailable {
+                    Text("Space").bold().padding(4).background(.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                    Text("Continue scanning")
+                } else {
+                    Text("Move to scan again")
                 }
                 Spacer(minLength: 8)
-                Text("Esc  Stop")
+                Text("Esc  Cancel")
             }.font(.caption)
         }
         .fixedSize()
@@ -141,8 +143,32 @@ private final class RadarView: NSView {
     }
 }
 
-/// A separate small overlay follows the mouse during motion, dwell, search,
-/// a held result and the idle period after the last revolution.
+/// Anchor the cursor opposite the detected bands while a reading is visible.
+/// Waiting on a result must not advance either the cursor or the search radius.
+struct RadarSweep {
+    private var referenceTime: Double
+    private var referenceAngle = -Double.pi / 2
+    private(set) var hold: (hit: RadarMatch, point: CGPoint)?
+
+    init(start: Double) { referenceTime = start }
+
+    func angle(at now: Double, spin: Double) -> Double {
+        hold?.hit.angle ?? (referenceAngle + (now - referenceTime) * spin)
+    }
+
+    mutating func pause(on hit: RadarMatch, at point: CGPoint) {
+        hold = (hit, point)
+    }
+
+    mutating func resume(at now: Double) {
+        guard let hold else { return }
+        referenceAngle = hold.hit.angle
+        referenceTime = now
+        self.hold = nil
+    }
+}
+
+/// A separate small overlay follows the mouse during motion, dwell and search.
 private final class RotorView: NSView {
     override var isFlipped: Bool { true }
     var angle: CGFloat = 0
@@ -159,6 +185,7 @@ final class HoverController: NSObject {
     private let paused: () -> Bool
     private let accessLost: () -> Void
     private let escape: (Bool) -> Void
+    private let space: (Bool) -> Bool
     private var timer: Timer?
     private var currentTask: Task<Void, Never>?
     private var anchor: CGPoint?
@@ -167,8 +194,7 @@ final class HoverController: NSObject {
     private var started = false
     private var finished = false
     private var hits: [RadarMatch] = []
-    private var held: RadarMatch?
-    private var rotationStart = 0.0
+    private var sweep = RadarSweep(start: 0)
     private let pointer = RotorView(frame: CGRect(x: 0, y: 0, width: 84, height: 84))
     private lazy var pointerPanel: NSPanel = {
         let panel = makePanel()
@@ -183,10 +209,11 @@ final class HoverController: NSObject {
     private lazy var popup = makePanel()
 
     init(settings: AppSettings, paused: @escaping () -> Bool, escape: @escaping (Bool) -> Void,
-         accessLost: @escaping () -> Void) {
+         space: @escaping (Bool) -> Bool, accessLost: @escaping () -> Void) {
         self.settings = settings
         self.paused = paused
         self.escape = escape
+        self.space = space
         self.accessLost = accessLost
     }
 
@@ -208,7 +235,7 @@ final class HoverController: NSObject {
         timer = nil
         dismiss()
         if running {
-            rotationStart = ProcessInfo.processInfo.systemUptime
+            sweep = RadarSweep(start: ProcessInfo.processInfo.systemUptime)
             let t = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(tick(_:)), userInfo: nil, repeats: true)
             RunLoop.main.add(t, forMode: .common)
             timer = t
@@ -225,12 +252,22 @@ final class HoverController: NSObject {
         }
         let origin = CGPoint(x: point.x - pointer.bounds.midX, y: point.y - pointer.bounds.midY)
         if pointerPanel.frame.origin != origin { pointerPanel.setFrameOrigin(origin) }
-        pointer.angle = angle + .pi
-        pointer.needsDisplay = true
+        if pointer.angle != angle + .pi {
+            pointer.angle = angle + .pi
+            pointer.needsDisplay = true
+        }
         if !pointerPanel.isVisible {
             pointerPanel.orderFrontRegardless()
             escape(true)
         }
+    }
+
+    private func clearReading(at now: Double) {
+        guard sweep.hold != nil else { return }
+        _ = space(false)
+        sweep.resume(at: now)
+        popup.orderOut(nil)
+        dial.match = nil
     }
 
     private func resetSearch() {
@@ -238,13 +275,11 @@ final class HoverController: NSObject {
         currentTask?.cancel()
         currentTask = nil
         anchor = nil
-        held = nil
+        clearReading(at: ProcessInfo.processInfo.systemUptime)
         hits.removeAll()
         started = false
         finished = false
-        dial.match = nil
         dial.radius = 0
-        popup.orderOut(nil)
         overlay.orderOut(nil)
     }
 
@@ -271,14 +306,12 @@ final class HoverController: NSObject {
     private var speed: Double { Double(settings.radarSpeed) }
     private var spin: Double { Double(settings.radarRPM) * .pi / 30 }
 
-    func resumeIfStationary() -> Bool {
-        guard eligible, let hit = held, let anchor, still(at: anchor) else { return false }
-        let elapsed = hit.arrival(speed: speed)
-        start = ProcessInfo.processInfo.systemUptime - elapsed
-        popup.orderOut(nil)
-        held = nil
-        dial.match = nil
-        return true
+    func continueScanning() {
+        guard eligible, let hold = sweep.hold, NSEvent.mouseLocation == hold.point else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // Keep the remaining matches in arrival order and exclude time spent reading.
+        start = now - hold.hit.arrival(speed: speed)
+        clearReading(at: now)
     }
 
     @objc private func tick(_ timer: Timer) {
@@ -292,7 +325,10 @@ final class HoverController: NSObject {
             dismiss()
             return
         }
-        let angle = (now - rotationStart) * spin - .pi / 2
+        // Keep the ordinary dwell tolerance for searches, but even a one-pixel
+        // move from the position at which a reading appeared releases it.
+        if let hold = sweep.hold, hold.point != point { resetSearch() }
+        let angle = sweep.angle(at: now, spin: spin)
         updatePointer(at: point, on: screen, angle: angle)
         guard eligible else {
             if anchor != nil { resetSearch() }
@@ -304,7 +340,7 @@ final class HoverController: NSObject {
             start = now + 0.28
             return
         }
-        guard !finished, held == nil, now >= start else { return }
+        guard !finished, sweep.hold == nil, now >= start else { return }
         if !started {
             guard CGPreflightScreenCaptureAccess() else {
                 setRunning(false)
@@ -328,10 +364,11 @@ final class HoverController: NSObject {
         let elapsed = max(0, now - start)
         if let next = hits.first, elapsed >= next.arrival(speed: speed) {
             hits.removeFirst()
-            held = next
+            guard show(next, near: anchor, on: screen) else { return }
+            sweep.pause(on: next, at: point)
+            updatePointer(at: point, on: screen, angle: next.angle)
             dial.match = next
             dial.needsDisplay = true
-            show(next, near: anchor, on: screen)
         } else if currentTask == nil && elapsed >= Double(settings.radarRadius) / speed + 0.025 {
             finished = true
             overlay.orderOut(nil)
@@ -382,12 +419,11 @@ final class HoverController: NSObject {
         }
     }
 
-    private func show(_ hit: RadarMatch, near point: CGPoint, on screen: NSScreen) {
+    private func show(_ hit: RadarMatch, near point: CGPoint, on screen: NSScreen) -> Bool {
         let result = hit.result
         let warn = result.weakestBand < settings.criticalBandThreshold ||
                    result.confidence < Double(settings.averageWarningThreshold)
-        let shortcut = settings.hoverShortcutAvailable ? settings.hoverShortcut.displayName : ""
-        let host = NSHostingView(rootView: HoverCard(result: result, warn: warn, shortcut: shortcut))
+        let host = NSHostingView(rootView: HoverCard(result: result, warn: warn, spaceAvailable: space(true)))
         let visible = screen.visibleFrame.insetBy(dx: 6, dy: 6)
         let size = host.fittingSize
         for scale: CGFloat in [1, 0.86, 0.70, 0.55] {
@@ -400,7 +436,10 @@ final class HoverController: NSObject {
             popup.contentView = container
             popup.setFrame(frame, display: true)
             popup.orderFrontRegardless()
-            return
+            return true
         }
+        // Never intercept Space if the card could not fit on this display.
+        _ = space(false)
+        return false
     }
 }

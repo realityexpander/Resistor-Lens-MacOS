@@ -6,6 +6,9 @@ struct DecoderSmokeTests {
         let samples: [([BandColor], Double, Double, Int?)] = [
             ([.yellow, .violet, .red, .gold], 4700, 5, nil),
             ([.brown, .black, .red, .gold], 1000, 5, nil),
+            // Both directions are valid for the same four stripes.
+            ([.brown, .black, .red, .brown], 1000, 1, nil),
+            ([.brown, .red, .black, .brown], 12, 1, nil),
             ([.brown, .black, .black, .brown, .brown], 1000, 1, nil),
             ([.red, .violet, .orange, .black, .brown], 273, 1, nil),
             ([.red, .violet, .orange, .black, .brown, .red], 273, 1, 50),

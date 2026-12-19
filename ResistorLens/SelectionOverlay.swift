@@ -55,7 +55,7 @@ final class SelectionOverlay: NSView {
         NSColor.black.withAlphaComponent(0.10).setFill()
         NSBezierPath(rect: bounds).fill()
 
-        let instructions = "Drag from the START of band 1 to the END of the last band • Esc cancels"
+        let instructions = "Drag from the START of the resistor colors to the END of the last band • Esc cancels"
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.boldSystemFont(ofSize: 16),
             .foregroundColor: NSColor.white,

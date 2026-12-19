@@ -132,6 +132,24 @@ struct SettingsView: View {
         }
     }
 
+    @MainActor func makePanel() -> EscapeClosingPanel {
+        let panel = EscapeClosingPanel(contentRect: CGRect(x: 0, y: 0, width: 620, height: 730),
+                                       styleMask: [.titled, .closable, .resizable],
+                                       backing: .buffered, defer: false)
+        panel.title = "Resistor Radar Settings"
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: self)
+        // AppKit controls the viewport height independently of the scroll content.
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.contentMinSize = NSSize(width: 620, height: 420)
+        panel.contentMaxSize = NSSize(width: 620, height: 10_000)
+        return panel
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
@@ -143,7 +161,7 @@ struct SettingsView: View {
                     shortcutRow(.read)
                     shortcutRow(.hover)
                     Text(recorder.recording ? "Press two or more modifiers plus a letter or number. Esc cancels recording." :
-                        "Read resistor starts a manual scan. Hover Detect starts the radar or advances to the next match.")
+                        "Read resistor starts a manual scan. Hover Detect turns the radar on or off. After a match, press Space to continue scanning or Esc to stop.")
                         .font(.caption)
                         .foregroundStyle(recorder.recording ? Color.accentColor : Color.secondary)
                     if !recorder.recording {
@@ -301,7 +319,7 @@ struct SettingsView: View {
                     radarControl("Radius growth", $settings.radarSpeed, 5...120, "px/s")
                     radarControl("Visible sweep", $settings.radarRPM, 15...180, "rpm")
                     radarControl("Start point jitter", $settings.radarJitter, 0...15, "px")
-                    Text("Point at either end of the resistor. The cursor keeps rotating while Hover Detect is active. Jitter checks nearby starting points without moving the cursor. Set it to 0 for exact placement. The visible sweep speed only affects animation. Press Esc to stop.")
+                    Text("Point at either end of the resistor. The cursor pauses on a match. Press Space to continue or move the mouse to scan from a new point. Jitter checks nearby starting points without moving the cursor. Set it to 0 for exact placement. The visible sweep speed only affects animation. Press Esc to stop.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -322,6 +340,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 620)
+        .frame(maxHeight: .infinity)
         .onDisappear {
             recorder.stop()
             voicePreview.stopSpeaking(at: .immediate)

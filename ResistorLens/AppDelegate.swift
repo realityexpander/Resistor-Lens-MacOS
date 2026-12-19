@@ -80,10 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hotKey = GlobalHotKey { [weak self] action in
             switch action {
             case .read: self?.startCapture()
-            case .hover:
-                if self?.hover?.resumeIfStationary() != true { self?.toggleHover() }
+            case .hover: self?.toggleHover()
             }
         }
+        hotKey?.continueRadar = { [weak self] in self?.hover?.continueScanning() }
         hotKey?.cancelRadar = { [weak self] in
             self?.hover?.setRunning(false)
             self?.settings.hoverEnabled = false
@@ -97,6 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                    NSApp.modalWindow != nil
         }, escape: { [weak self] enabled in
             self?.hotKey?.enableEscape(enabled)
+        }, space: { [weak self] enabled in
+            guard let self else { return false }
+            return self.hotKey?.enableSpace(enabled, holdingModifiers: self.settings.hoverRequiresKeys) ?? false
         }, accessLost: { [weak self] in
             self?.settings.captureVerified = false
             self?.settings.hoverEnabled = false
@@ -204,17 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                        if recording { self?.hotKey?.suspend() }
                                        else { self?.registerShortcuts() }
                                    })
-        let panel = EscapeClosingPanel(contentRect: CGRect(x: 0, y: 0, width: 620, height: 730),
-                                       styleMask: [.titled, .closable],
-                                       backing: .buffered, defer: false)
-        panel.title = "Resistor Radar Settings"
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
+        let panel = content.makePanel()
         panel.delegate = self
-        panel.contentView = NSHostingView(rootView: content)
         panel.center()
+        panel.setFrameAutosaveName("ResistorRadarSettings")
         settingsWindow = panel
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -262,11 +258,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "Resistor Radar"
         alert.informativeText = """
-        Press \(settings.activationShortcut.displayName) and drag from the start of the first band to the end of the last. Drag 1 or 2 for live readings. Hold Option over the captured image to inspect a color, or Option-drag to pan.
+        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Hold Option over the captured image to inspect a color, or Option-drag to pan.
 
         Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
 
-        Keep still and press the shortcut again for the next match. Move to search again. Esc stops the radar. Adjust speed, radius and confidence in Settings (⌘,).
+        The cursor pauses when a reading appears. Press Space to continue scanning from that match, or move the mouse to start a new search. Esc stops the radar. Adjust speed, radius and confidence in Settings (⌘,).
 
         Esc cancels the selection or closes the result.
         """

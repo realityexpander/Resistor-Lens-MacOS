@@ -115,6 +115,17 @@ struct HoverDetectorTests {
         let hits = matches(horizontal, at: left)
         precondition(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
         let hit = hits[0]
+        var sweep = RadarSweep(start: 1)
+        let spin = 2 * Double.pi
+        precondition(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
+        sweep.pause(on: hit, at: left)
+        precondition(sweep.hold?.point == left)
+        precondition(sweep.angle(at: 10, spin: spin) == hit.angle)
+        precondition(sweep.angle(at: 600, spin: spin) == hit.angle)
+        sweep.resume(at: 600)
+        precondition(sweep.hold == nil && sweep.angle(at: 600, spin: spin) == hit.angle)
+        precondition(abs(sweep.angle(at: 600.25, spin: spin) - hit.angle - .pi / 2) < 0.0001)
+        print("PASS cursor freezes on a match and resumes from the same angle after a long pause")
         precondition(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
         precondition(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
         precondition(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
@@ -187,6 +198,30 @@ struct HoverDetectorTests {
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
+        _ = NSApplication.shared
+        let panel = SettingsView(settings: settings, registerShortcut: { _, _ in nil },
+                                 recordingChanged: { _ in }).makePanel()
+        precondition(panel.styleMask.contains(.resizable))
+        precondition(panel.contentMinSize.height < 730 && panel.contentMaxSize.height > 900)
+        for height: CGFloat in [450, 650] {
+            panel.setContentSize(NSSize(width: 620, height: height))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            precondition(panel.contentView?.bounds.size == NSSize(width: 620, height: height))
+        }
+        panel.close()
+        print("PASS Settings panel allows taller layouts and resizes its content vertically")
+        // Limit actual system hotkey registration to the isolated macOS build runner.
+        if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+            let keys = GlobalHotKey { _ in }
+            let other = GlobalHotKey { _ in }
+            for modifiers in [false, true] {
+                precondition(keys.enableSpace(true, holdingModifiers: modifiers))
+                keys.enableSpace(false)
+                precondition(other.enableSpace(true, holdingModifiers: modifiers))
+                other.suspend()
+            }
+            print("PASS temporary Space registration and release in normal and modifier-hold modes")
+        }
         precondition(settings.radarJitter == 15)
         settings.radarJitter = 0
         precondition(AppSettings(defaults: defaults).radarJitter == 0)

@@ -27,6 +27,8 @@ if [ "$(uname -s)" = 'Darwin' ]; then
     ResistorLens/CropGeometry.swift ResistorLens/ResistorCrop.swift ResistorLens/HoverDetector.swift \
     ResistorLens/ShortcutSpec.swift ResistorLens/AppSettings.swift ResistorLens/ConfidenceWarning.swift \
     ResistorLens/ResistorArtwork.swift ResistorLens/SourceCropView.swift ResistorLens/ResultView.swift \
+    ResistorLens/HoverController.swift ResistorLens/ScreenCapture.swift ResistorLens/GlobalHotKey.swift \
+    ResistorLens/SettingsView.swift ResistorLens/EscapeClosingPanel.swift \
     Tests/HoverDetectorTests.swift -o "$WORK/hover"
   "$WORK/hover"
   echo '=== Production ColorBandDetector on 50 synthetic RGB scan images ==='

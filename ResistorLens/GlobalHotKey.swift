@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
 
-/// One application event handler routes the two registered shortcuts by ID.
+/// One application event handler routes the activation and temporary radar keys.
 /// Carbon matches the complete modifier set, including Control.
 final class GlobalHotKey {
     private struct Registration {
@@ -9,7 +9,29 @@ final class GlobalHotKey {
         let ref: EventHotKeyRef
     }
     private var escapes: [EventHotKeyRef] = []
+    private var space: EventHotKeyRef?
     var cancelRadar: (() -> Void)?
+    var continueRadar: (() -> Void)?
+
+    /// Only claim Space while showing a reading. In hold mode, plain Space
+    /// stays available to the foreground app even if the modifiers are released.
+    @discardableResult
+    func enableSpace(_ enable: Bool, holdingModifiers: Bool = false) -> Bool {
+        guard enable else {
+            if let space { UnregisterEventHotKey(space) }
+            space = nil
+            return false
+        }
+        guard eventHandler != nil else { return false }
+        if space != nil { return true }
+        let key = EventHotKeyID(signature: ShortcutAction.signature, id: 11)
+        let flags = holdingModifiers ? UInt32(shiftKey | optionKey) : 0
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(UInt32(kVK_Space), flags, key, GetApplicationEventTarget(), 0, &ref) == noErr,
+              let ref else { return false }
+        space = ref
+        return true
+    }
 
     /// Acquire only while the radar has an active gesture, including hold-key mode.
     func enableEscape(_ enable: Bool) {
@@ -41,18 +63,25 @@ final class GlobalHotKey {
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                            EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &identifier)
-            if status == noErr, identifier.signature == ShortcutAction.signature, identifier.id == 10 {
-                let owner = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-                DispatchQueue.main.async { [weak owner] in owner?.cancelRadar?() }
-                return noErr
-            }
-            guard status == noErr,
-                  let action = ShortcutAction.fromEvent(signature: identifier.signature,
-                                                        id: identifier.id) else {
+            guard status == noErr, identifier.signature == ShortcutAction.signature else {
                 return OSStatus(eventNotHandledErr)
             }
             let instance = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-            guard instance.entries[action] != nil else { return OSStatus(eventNotHandledErr) }
+            if identifier.id == 10 {
+                DispatchQueue.main.async { [weak instance] in instance?.cancelRadar?() }
+                return noErr
+            }
+            if identifier.id == 11 {
+                DispatchQueue.main.async { [weak instance] in
+                    guard let instance, instance.space != nil else { return }
+                    instance.continueRadar?()
+                }
+                return noErr
+            }
+            guard let action = ShortcutAction.fromEvent(signature: identifier.signature, id: identifier.id),
+                  instance.entries[action] != nil else {
+                return OSStatus(eventNotHandledErr)
+            }
             DispatchQueue.main.async { [weak instance] in
                 guard let instance, instance.entries[action] != nil else { return }
                 instance.perform(action)
@@ -65,6 +94,7 @@ final class GlobalHotKey {
 
     /// Suspend both shortcuts while the user is recording a replacement.
     func suspend() {
+        enableSpace(false)
         enableEscape(false)
         for entry in entries.values { UnregisterEventHotKey(entry.ref) }
         entries.removeAll()
