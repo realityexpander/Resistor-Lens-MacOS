@@ -8,6 +8,24 @@ final class GlobalHotKey {
         let shortcut: ShortcutSpec
         let ref: EventHotKeyRef
     }
+    private var escapes: [EventHotKeyRef] = []
+    var cancelRadar: (() -> Void)?
+
+    /// Acquire only while the radar has an active gesture, including hold-key mode.
+    func enableEscape(_ enable: Bool) {
+        if !enable {
+            for ref in escapes { UnregisterEventHotKey(ref) }
+            escapes.removeAll()
+        } else if escapes.isEmpty {
+            let key = EventHotKeyID(signature: ShortcutAction.signature, id: 10)
+            for flags in [UInt32(0), UInt32(shiftKey | optionKey)] {
+                var ref: EventHotKeyRef?
+                if RegisterEventHotKey(UInt32(kVK_Escape), flags, key, GetApplicationEventTarget(), 0, &ref) == noErr,
+                   let ref { escapes.append(ref) }
+            }
+        }
+    }
+
     private var entries: [ShortcutAction: Registration] = [:]
     private var eventHandler: EventHandlerRef?
     private var handlerStatus = OSStatus(eventNotHandledErr)
@@ -23,6 +41,11 @@ final class GlobalHotKey {
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                            EventParamType(typeEventHotKeyID), nil,
                                            MemoryLayout<EventHotKeyID>.size, nil, &identifier)
+            if status == noErr, identifier.signature == ShortcutAction.signature, identifier.id == 10 {
+                let owner = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
+                DispatchQueue.main.async { [weak owner] in owner?.cancelRadar?() }
+                return noErr
+            }
             guard status == noErr,
                   let action = ShortcutAction.fromEvent(signature: identifier.signature,
                                                         id: identifier.id) else {
@@ -41,7 +64,7 @@ final class GlobalHotKey {
     func isRegistered(_ action: ShortcutAction) -> Bool { entries[action] != nil }
 
     /// Suspend both shortcuts while the user is recording a replacement.
-    func suspend() {
+    func suspend() {\n        enableEscape(false)
         for entry in entries.values { UnregisterEventHotKey(entry.ref) }
         entries.removeAll()
     }

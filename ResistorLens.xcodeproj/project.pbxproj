@@ -224,7 +224,7 @@
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = ResistorLens.app;
+			path = "Resistor Radar.app";
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		64BB803C783169DF06609215 /* group root */ = {
@@ -267,7 +267,7 @@
 		484AC2F6BAAE913494C64B4C /* group products */ = {
 			isa = PBXGroup;
 			children = (
-				E4148ECE03DC01F2EB1C5089 /* ResistorLens.app */,
+				E4148ECE03DC01F2EB1C5089 /* Resistor Radar.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -326,7 +326,7 @@
 			dependencies = ();
 			name = ResistorLens;
 			productName = ResistorLens;
-			productReference = E4148ECE03DC01F2EB1C5089 /* ResistorLens.app */;
+			productReference = E4148ECE03DC01F2EB1C5089 /* Resistor Radar.app */;
 			productType = "com.apple.product-type.application";
 		};
 		E2AEC700B05E058CCC3D14F6 /* project */ = {
@@ -369,7 +369,7 @@
 				INFOPLIST_FILE = ResistorLens/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = org.example.ResistorLens;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "Resistor Radar";
 				SWIFT_VERSION = 5.0;
 				SWIFT_STRICT_CONCURRENCY = minimal;
 			};
@@ -397,7 +397,7 @@
 				INFOPLIST_FILE = ResistorLens/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = org.example.ResistorLens;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "Resistor Radar";
 				SWIFT_VERSION = 5.0;
 				SWIFT_STRICT_CONCURRENCY = minimal;
 			};

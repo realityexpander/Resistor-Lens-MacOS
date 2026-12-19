@@ -19,7 +19,7 @@ enum SchematicIcon {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Resistor Lens"
+        image.accessibilityDescription = "Resistor Radar"
         return image
     }()
 }
@@ -63,12 +63,12 @@ struct ResistorIllustration: View {
 
     private var ceramic: LinearGradient {
         LinearGradient(stops: [
-            .init(color: Color(red: 0.28, green: 0.46, blue: 0.57), location: 0),
-            .init(color: Color(red: 0.51, green: 0.72, blue: 0.85), location: 0.18),
-            .init(color: Color(red: 0.82, green: 0.94, blue: 1.00), location: 0.35),
-            .init(color: Color(red: 0.50, green: 0.71, blue: 0.83), location: 0.48),
-            .init(color: Color(red: 0.32, green: 0.48, blue: 0.57), location: 0.76),
-            .init(color: Color(red: 0.17, green: 0.27, blue: 0.36), location: 1)
+            .init(color: Color(white: 0.58), location: 0),
+            .init(color: Color(white: 0.85), location: 0.18),
+            .init(color: Color(white: 0.98), location: 0.35),
+            .init(color: Color(white: 0.87), location: 0.48),
+            .init(color: Color(white: 0.70), location: 0.76),
+            .init(color: Color(white: 0.47), location: 1)
         ], startPoint: .top, endPoint: .bottom)
     }
 
@@ -95,7 +95,9 @@ struct ResistorIllustration: View {
         GeometryReader { geometry in
             let width = min(415, geometry.size.width * 0.77)
             let height = min(108, width * 0.35)
-            let bandWidth = 1.20 * max(12, min(19, width / 19))
+            let previousWidth = 1.20 * max(12, min(19, width / 19))
+            let pitch: CGFloat = colors.count == 6 ? 0.12 : (colors.count == 5 ? 0.14 : 0.17)
+            let bandWidth = min(previousWidth * 1.30, max(1, width * pitch - 3))
             ZStack {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(LinearGradient(colors: [Color(white: 0.48), .white, Color(white: 0.78),

@@ -94,6 +94,17 @@ struct SettingsView: View {
         voicePreview.speak(phrase)
     }
 
+    private func radarControl(_ label: String, _ value: Binding<Int>, _ bounds: ClosedRange<Int>, _ units: String) -> some View {
+        HStack {
+            Text(label).frame(width: 135, alignment: .leading)
+            Slider(value: Binding<Double>(get: { Double(value.wrappedValue) },
+                                          set: { value.wrappedValue = Int($0.rounded()) }),
+                   in: Double(bounds.lowerBound)...Double(bounds.upperBound), step: 1)
+            Text("\(value.wrappedValue) \(units)").monospacedDigit().frame(width: 85, alignment: .trailing)
+            Stepper(label, value: value, in: bounds).labelsHidden()
+        }
+    }
+
     private func shortcutRow(_ action: ShortcutAction) -> some View {
         let listening = recorder.target == action
         let register: (ShortcutSpec) -> String? = { registerShortcut(action, $0) }
@@ -124,7 +135,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 15) {
-            Text("Resistor Lens Settings")
+            Text("Resistor Radar Settings")
                 .font(.title2.bold())
 
             GroupBox("Activation") {
@@ -132,7 +143,7 @@ struct SettingsView: View {
                     shortcutRow(.read)
                     shortcutRow(.hover)
                     Text(recorder.recording ? "Press two or more modifiers plus a letter or number. Esc cancels recording." :
-                        "Read resistor starts a manual scan. Hover Detect toggles automatic readings on or off.")
+                        "Read resistor starts a manual scan. Hover Detect starts the radar or advances to the next match.")
                         .font(.caption)
                         .foregroundStyle(recorder.recording ? Color.accentColor : Color.secondary)
                     if !recorder.recording {
@@ -179,7 +190,7 @@ struct SettingsView: View {
 
             GroupBox("Startup and windows") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Launch Resistor Lens at Login", isOn: Binding(
+                    Toggle("Launch Resistor Radar at Login", isOn: Binding(
                         get: { settings.launchAtLoginEnabled },
                         set: { settings.setLaunchAtLogin($0) }
                     ))
@@ -276,7 +287,7 @@ struct SettingsView: View {
                 .padding(6)
             }
 
-            GroupBox("Hover Detect") {
+            GroupBox("Hover Detect • Radar") {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle("Enable Hover Detect", isOn: $settings.hoverEnabled)
                     Toggle("Only while holding Shift and Option (⇧⌥)", isOn: $settings.hoverRequiresKeys)
@@ -285,7 +296,12 @@ struct SettingsView: View {
                         Text("Balanced").tag(1)
                         Text("High · find faint bands").tag(2)
                     }
-                    Text("Pause over the resistor body to see a reading above 60% average confidence. Sensitivity adjusts the search for bands. The 60% cutoff stays fixed.")
+                    radarControl("Maximum radius", $settings.radarRadius, 25...300, "px")
+                    radarControl("Show above", $settings.radarThreshold, 0...95, "%")
+                    radarControl("Radius growth", $settings.radarSpeed, 5...120, "px/s")
+                    radarControl("Visible sweep", $settings.radarRPM, 15...180, "rpm")
+                    Toggle("Rotate resistor cursor with the sweep", isOn: $settings.rotateCursor)
+                    Text("Point at either end of the body. The radar checks 40 turns per second. Visible sweep controls animation only. Sensitivity controls band detection. The average score must exceed the selected percentage. Press Esc to stop.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -75,8 +75,14 @@ struct HoverDetectorTests {
                                               count: 4)) == nil)
         print("PASS strict hover cutoff and invalid codes")
 
-        func scan(_ image: CGImage, _ sensitivity: Int = 1, at cursor: CGPoint = HoverDetectorTests.center) -> HoverReading? {
-            HoverDetector.detect(image: image, cursor: cursor, sensitivity: sensitivity)
+        let left = CGPoint(x: 28, y: 140)
+        func matches(_ image: CGImage, _ sensitivity: Int = 1, at cursor: CGPoint,
+                     radius: Int = 250, threshold: Int = 60) -> [RadarMatch] {
+            HoverDetector.matches(image: image, cursor: cursor, sensitivity: sensitivity,
+                                  radius: radius, threshold: threshold)
+        }
+        func scan(_ image: CGImage, _ sensitivity: Int = 1, at cursor: CGPoint? = nil) -> HoverReading? {
+            matches(image, sensitivity, at: cursor ?? left).first?.result
         }
         let ceramic = RGB(r: 122, g: 155, b: 180)
         func shaded(_ pigment: RGB) -> BandColor? {
@@ -94,8 +100,8 @@ struct HoverDetectorTests {
             precondition(scan(horizontal, level)?.reading.ohms == 4_700)
         }
         precondition(scan(fixture(Array(four.reversed())))?.colors == four)
-        precondition(scan(fixture(five, degrees: 90))?.reading.ohms == 10_000)
-        let angled = scan(fixture(six, degrees: 30))
+        precondition(scan(fixture(five, degrees: 90), at: CGPoint(x: 140, y: 28))?.reading.ohms == 10_000)
+        let angled = scan(fixture(six, degrees: 30), at: CGPoint(x: 43, y: 84))
         precondition(angled?.reading.ohms == 470_000 && angled?.reading.ppmPerKelvin == 50)
         print("PASS 4/5/6 bands, all sensitivities, reverse, vertical and diagonal")
 
@@ -106,7 +112,33 @@ struct HoverDetectorTests {
         precondition(scan(horizontal, at: CGPoint(x: 5, y: 5)) == nil)
         print("PASS blank, incomplete, excess, thin and distant patterns stay hidden")
 
+        let hits = matches(horizontal, at: left)
+        precondition(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
+        let hit = hits[0]
+        precondition(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
+        precondition(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
+        precondition(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
+        precondition(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
+        precondition(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
+        let arrival = hit.arrival(speed: 30)
+        precondition(arrival >= hit.length / 30 && arrival <= hit.length / 30 + 0.025)
+        let display = CGRect(x: -1280, y: -80, width: 1280, height: 800)
+        for x: CGFloat in [-1279, -640, -1] {
+            for y: CGFloat in [-79, 320, 719] {
+                let p = CGPoint(x: x, y: y)
+                for degrees in stride(from: 0, to: 360, by: 15) {
+                    let sample = RadarMatch(result: hit.result, angle: Double(degrees) * .pi / 180,
+                                            length: 224, halfWidth: 27, rank: 1)
+                    let frame = sample.placement(at: p, size: CGSize(width: 300, height: 160), in: display)!
+                    precondition(display.contains(frame))
+                    precondition(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
+                }
+            }
+        }
+        print("PASS endpoint-only radar, radius, deduplication, timing, geometry, 216 card positions")
         let double = fixture(four, lower: five)
+        precondition(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
+        precondition(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
         let crop = CapturedResistorCrop(image: double, scanStartX: 0.2, scanEndX: 0.8)
         let upper = ScanLine(start: CGPoint(x: 56, y: 100), end: CGPoint(x: 224, y: 100))
         let lower = ScanLine(start: CGPoint(x: 56, y: 180), end: CGPoint(x: 224, y: 180))

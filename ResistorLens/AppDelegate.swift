@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.setActivationPolicy(.accessory) // menu-bar utility; no Dock icon
         installApplicationMenu()
         // A menu-bar-only accessory may not expose the usual app menu in all
-        // contexts, so recognize ⌘, locally whenever Resistor Lens is active.
+        // contexts, so recognize ⌘, locally whenever Resistor Radar is active.
         // This is NOT a global override of another application's ⌘, shortcut.
         preferencesKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -67,18 +67,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                               keyEquivalent: "")
         help.target = self
         menu.addItem(help)
-        let quit = NSMenuItem(title: "Quit Resistor Lens", action: #selector(quitApp),
+        let quit = NSMenuItem(title: "Quit Resistor Radar", action: #selector(quitApp),
                               keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
+        let about = NSMenuItem(title: "About Resistor Radar", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        menu.insertItem(about, at: menu.items.count - 1)
         item.menu = menu
         statusItem = item
 
         hotKey = GlobalHotKey { [weak self] action in
             switch action {
             case .read: self?.startCapture()
-            case .hover: self?.toggleHover()
+            case .hover:
+                if self?.hover?.resumeIfStationary() != true { self?.toggleHover() }
             }
+        }
+        hotKey?.cancelRadar = { [weak self] in
+            self?.hover?.setRunning(false)
+            self?.settings.hoverEnabled = false
         }
         registerShortcuts()
 
@@ -87,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return self.menuOpen || self.isCapturing || self.selectionWindow != nil ||
                    self.resultWindow != nil || self.settingsWindow != nil || self.guideWindow != nil ||
                    NSApp.modalWindow != nil
+        }, escape: { [weak self] enabled in
+            self?.hotKey?.enableEscape(enabled)
         }, accessLost: { [weak self] in
             self?.settings.captureVerified = false
             self?.settings.hoverEnabled = false
@@ -130,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hover?.setRunning(false)
         let panel = EscapeClosingPanel(contentRect: CGRect(x: 0, y: 0, width: 498, height: 350),
                                        styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        panel.title = "Resistor Lens • Screen Recording"
+        panel.title = "Resistor Radar • Screen Recording"
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.delegate = self
@@ -145,18 +155,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func installApplicationMenu() {
-        // When Resistor Lens is active, ⌘, opens Settings via macOS's ordinary
+        // When Resistor Radar is active, ⌘, opens Settings via macOS's ordinary
         // application menu. The menu-bar item remains accessible at all times.
         let main = NSMenu(title: "Main")
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Resistor Lens")
+        let appMenu = NSMenu(title: "Resistor Radar")
         let preferences = NSMenuItem(title: "Settings…", action: #selector(showSettings),
                                      keyEquivalent: ",")
         preferences.keyEquivalentModifierMask = [.command]
         preferences.target = self
         appMenu.addItem(preferences)
         appMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Resistor Lens", action: #selector(quitApp),
+        let quit = NSMenuItem(title: "Quit Resistor Radar", action: #selector(quitApp),
                               keyEquivalent: "q")
         quit.target = self
         appMenu.addItem(quit)
@@ -197,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let panel = EscapeClosingPanel(contentRect: CGRect(x: 0, y: 0, width: 620, height: 730),
                                        styleMask: [.titled, .closable],
                                        backing: .buffered, defer: false)
-        panel.title = "Resistor Lens Settings"
+        panel.title = "Resistor Radar Settings"
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -243,13 +253,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hoverItem?.title = "Hover Detect (\(automatic))"
     }
 
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
     @objc private func showInstructions() {
         let alert = NSAlert()
-        alert.messageText = "Resistor Lens"
+        alert.messageText = "Resistor Radar"
         alert.informativeText = """
         Press \(settings.activationShortcut.displayName) and drag from the center of the first band to the center of the last. Drag 1 or 2 in the magnifier to adjust the line. Option-drag to pan.
 
-        Press \(settings.hoverShortcut.displayName) to toggle Hover Detect, then pause over a resistor. Valid readings above 60% average confidence appear near the pointer. Settings (⌘,) can limit hover to holding ⇧⌥.
+        Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
+
+        Keep still and press the shortcut again for the next match. Move to search again. Esc stops the radar. Adjust speed, radius and confidence in Settings (⌘,).
 
         Esc cancels the selection or closes the result.
         """
@@ -340,7 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let panel = EscapeClosingPanel(contentRect: CGRect(origin: .zero, size: windowSize),
                                        styleMask: [.titled, .closable, .resizable],
                                        backing: .buffered, defer: false)
-        panel.title = "Resistor Lens"
+        panel.title = "Resistor Radar"
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false

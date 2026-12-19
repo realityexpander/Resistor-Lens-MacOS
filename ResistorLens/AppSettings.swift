@@ -82,6 +82,21 @@ final class AppSettings: ObservableObject {
         set { defaults.set(newValue, forKey: Key.verified) }
     }
 
+    @Published var radarRadius: Int {
+        didSet { defaults.set(radarRadius, forKey: "radarRadius") }
+    }
+    @Published var radarThreshold: Int {
+        didSet { defaults.set(radarThreshold, forKey: "radarThreshold") }
+    }
+    @Published var radarSpeed: Int {
+        didSet { defaults.set(radarSpeed, forKey: "radarSpeed") }
+    }
+    @Published var radarRPM: Int {
+        didSet { defaults.set(radarRPM, forKey: "radarRPM") }
+    }
+    @Published var rotateCursor: Bool {
+        didSet { defaults.set(rotateCursor, forKey: "rotateCursor") }
+    }
     @Published var hoverEnabled: Bool {
         didSet { defaults.set(hoverEnabled, forKey: Key.hoverEnabled) }
     }
@@ -118,6 +133,11 @@ final class AppSettings: ObservableObject {
         self.rememberResultWindow = defaults.object(forKey: Key.rememberWindow) as? Bool ?? true
         self.speechRate = min(0.65, max(0.35, defaults.object(forKey: Key.speechRate) as? Double ?? 0.5))
         self.speechVoiceIdentifier = defaults.string(forKey: Key.speechVoice) ?? ""
+        self.radarRadius = min(300, max(25, defaults.object(forKey: "radarRadius") as? Int ?? 150))
+        self.radarThreshold = min(95, max(0, defaults.object(forKey: "radarThreshold") as? Int ?? 60))
+        self.radarSpeed = min(120, max(5, defaults.object(forKey: "radarSpeed") as? Int ?? 30))
+        self.radarRPM = min(180, max(15, defaults.object(forKey: "radarRPM") as? Int ?? 60))
+        self.rotateCursor = defaults.object(forKey: "rotateCursor") as? Bool ?? true
         self.hoverEnabled = defaults.bool(forKey: Key.hoverEnabled)
         self.hoverRequiresKeys = defaults.bool(forKey: Key.hoverRequiresKeys)
         let sensitivity = defaults.object(forKey: Key.hoverSensitivity) as? Int ?? 1
@@ -153,7 +173,7 @@ final class AppSettings: ObservableObject {
             loginItemMessage = nil
         case .requiresApproval:
             launchAtLoginEnabled = false
-            loginItemMessage = "Approve Resistor Lens in System Settings → General → Login Items & Extensions."
+            loginItemMessage = "Approve Resistor Radar in System Settings → General → Login Items & Extensions."
         case .notFound:
             launchAtLoginEnabled = false
             loginItemMessage = "Login item is unavailable. Install a signed copy in Applications and retry."

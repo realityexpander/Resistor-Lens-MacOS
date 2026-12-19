@@ -57,7 +57,7 @@ struct PermissionGuide: View {
                     .resizable().frame(width: 56, height: 56)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Set up Resistor Lens").font(.title2.bold())
+                    Text("Set up Resistor Radar").font(.title2.bold())
                     Text("Screen access lets the app read resistor colors.").foregroundStyle(.secondary)
                 }
             }
@@ -68,7 +68,7 @@ struct PermissionGuide: View {
                 if granted {
                     Text("Screen Recording is enabled.")
                 } else {
-                    Text("Click Request Access. In System Settings → Privacy & Security → Screen & System Audio Recording, enable Resistor Lens.")
+                    Text("Click Request Access. In System Settings → Privacy & Security → Screen & System Audio Recording, enable Resistor Radar.")
                     Text("If macOS asks you to quit and reopen, this guide will resume at step 2.")
                 }
             }
@@ -81,13 +81,13 @@ struct PermissionGuide: View {
                         .font(.callout.bold())
                 } else {
                     Text("Click Verify Access. If macOS asks to bypass the system private window picker, choose Allow to enable direct readings.")
-                    Text("The check takes one small test image and immediately discards it. No resistor is scanned. Resistor Lens never records audio.")
+                    Text("The check takes one small test image and immediately discards it. No resistor is scanned. Resistor Radar never records audio.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
             if failed {
-                Label("Access check failed. Confirm permission in System Settings, quit and reopen Resistor Lens, then try again.", systemImage: "exclamationmark.triangle")
+                Label("Access check failed. Confirm permission in System Settings, quit and reopen Resistor Radar, then try again.", systemImage: "exclamationmark.triangle")
                     .font(.callout.bold())
             } else if requested && !granted {
                 Text("After enabling access, return here and click Check Again.").font(.callout.bold())

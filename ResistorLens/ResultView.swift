@@ -159,12 +159,12 @@ struct ResultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label { Text("Resistor Lens") } icon: { Image(nsImage: SchematicIcon.menu) }
+                    Label { Text("Resistor Radar") } icon: { Image(nsImage: SchematicIcon.menu) }
                         .font(.headline)
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v9 - Screen-image estimate")
+                    Text("v10 - Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
