@@ -321,7 +321,8 @@ enum ColorBandDetector {
     private static func evaluate(_ layout: [Candidate]) -> (score: Double, bands: [BandEstimate]) {
         var bands = layout.map(\.band)
         let tolerance = layout.count == 4 ? 3 : 4
-        let gaps = (1..<layout.count).map { layout[$0].center - layout[$0 - 1].center }
+        // Physical spacing must be positive even when evaluating 2 → 1.
+        let gaps = (1..<layout.count).map { abs(layout[$0].center - layout[$0 - 1].center) }
         let pitch = gaps.prefix(tolerance - 1).reduce(0, +) / Double(tolerance - 1)
         let separated = gaps[tolerance - 1] > 1.34 * pitch
         let end = bands[tolerance]
