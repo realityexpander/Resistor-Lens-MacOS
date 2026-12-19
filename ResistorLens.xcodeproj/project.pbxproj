@@ -1,0 +1,426 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		BDEC75F73132A1B47C224963 /* file ResistorLens.icns */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.icns;
+			path = ResistorLens.icns;
+			sourceTree = "<group>";
+		};
+		DC19964E62E6427D5D5B749D /* build ResistorLens.icns */ = {
+			isa = PBXBuildFile;
+			fileRef = BDEC75F73132A1B47C224963 /* ResistorLens.icns */;
+		};
+		1860592CC42F0E883457812C /* file HoverController.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = HoverController.swift;
+			sourceTree = "<group>";
+		};
+		81042C772D00A9E66FB4091B /* build HoverController.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 1860592CC42F0E883457812C /* HoverController.swift */;
+		};
+		16C88699B7A5C9FFA6D98F9A /* file HoverDetector.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = HoverDetector.swift;
+			sourceTree = "<group>";
+		};
+		B237F344EEC993D56D9EDA08 /* build HoverDetector.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 16C88699B7A5C9FFA6D98F9A /* HoverDetector.swift */;
+		};
+		551EC3292A2483701163566B /* file PermissionGuide.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PermissionGuide.swift;
+			sourceTree = "<group>";
+		};
+		49566EF683838B5DA12A7008 /* build PermissionGuide.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 551EC3292A2483701163566B /* PermissionGuide.swift */;
+		};
+		8CED6D5921A7B71C742BE284 /* file ResistorArtwork.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ResistorArtwork.swift;
+			sourceTree = "<group>";
+		};
+		B87CC11771F1F001891F6980 /* build ResistorArtwork.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 8CED6D5921A7B71C742BE284 /* ResistorArtwork.swift */;
+		};
+		506EBF5A91696665C64EDC10 /* build ResistorLensApp.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 1F4D72ECBC1ABD1B8BC214FF /* ResistorLensApp.swift */;
+		};
+		D3E7EF87D8A6409881AB1461 /* build AppDelegate.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = CC4DF49EA463D80FBBC5073A /* AppDelegate.swift */;
+		};
+		15E3ADD162F7DEB12A3551F0 /* build GlobalHotKey.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 4033DF366AC6DE41CC5BD4DE /* GlobalHotKey.swift */;
+		};
+		940B95425F1C3ADD0018B0A3 /* build ScreenCapture.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 2D1099F1304EE30C2AD48650 /* ScreenCapture.swift */;
+		};
+		1D2378CF93E9E60E1C1BE2A4 /* build SelectionOverlay.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = F640BD8083BA2768ED0DA84A /* SelectionOverlay.swift */;
+		};
+		B2F9B5707A03B088097B0E6C /* build ColorBandDetector.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 70737F08797D572CBECF2523 /* ColorBandDetector.swift */;
+		};
+		5DA404F148CF398BAE475BE0 /* build ResistorCrop.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 41BE60ED147D047E922A9D11 /* ResistorCrop.swift */;
+		};
+		20EDC7F6626F429FB92B97CB /* build SourceCropView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = CA2EF119CD5804A8863E2356 /* SourceCropView.swift */;
+		};
+		59E00215078341A68E980B81 /* build CropGeometry.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 618A382A52C349E7A85B61F8 /* CropGeometry.swift */;
+		};
+		C290C9FA5908DA0A6398F8C0 /* build ResistorCode.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 980A6F79374D5E24AA0F1597 /* ResistorCode.swift */;
+		};
+		A714E4EA7F8048BF93AB742C /* build ConfidenceWarning.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A714E4EA7F8048BF93AB742D /* ConfidenceWarning.swift */;
+		};
+		93C6DDDE1A891464AF511819 /* build ResultView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = FE60BFD0EFA6D65CA3835253 /* ResultView.swift */;
+		};
+		488B14F58699ED5A05D88343 /* file ShortcutSpec.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ShortcutSpec.swift;
+			sourceTree = "<group>";
+		};
+		9ABFE194EF2AD6DD251D858A /* build ShortcutSpec.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 488B14F58699ED5A05D88343 /* ShortcutSpec.swift */;
+		};
+		6E750C46E55D8B6927B0973E /* file AppSettings.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AppSettings.swift;
+			sourceTree = "<group>";
+		};
+		E666070F5FAE703B6650EA5B /* build AppSettings.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 6E750C46E55D8B6927B0973E /* AppSettings.swift */;
+		};
+		740F4F6A442F14AB2EF3FD45 /* file EscapeClosingPanel.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = EscapeClosingPanel.swift;
+			sourceTree = "<group>";
+		};
+		3470A607974674DD9A4367C0 /* build EscapeClosingPanel.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 740F4F6A442F14AB2EF3FD45 /* EscapeClosingPanel.swift */;
+		};
+		35ED761A44B69C14EDA99A9D /* file SettingsView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SettingsView.swift;
+			sourceTree = "<group>";
+		};
+		D1FF1255D6BF62D1713907A5 /* build SettingsView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 35ED761A44B69C14EDA99A9D /* SettingsView.swift */;
+		};
+		1F4D72ECBC1ABD1B8BC214FF /* file ResistorLensApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ResistorLensApp.swift;
+			sourceTree = "<group>";
+		};
+		CC4DF49EA463D80FBBC5073A /* file AppDelegate.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = AppDelegate.swift;
+			sourceTree = "<group>";
+		};
+		4033DF366AC6DE41CC5BD4DE /* file GlobalHotKey.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = GlobalHotKey.swift;
+			sourceTree = "<group>";
+		};
+		2D1099F1304EE30C2AD48650 /* file ScreenCapture.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ScreenCapture.swift;
+			sourceTree = "<group>";
+		};
+		F640BD8083BA2768ED0DA84A /* file SelectionOverlay.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SelectionOverlay.swift;
+			sourceTree = "<group>";
+		};
+		70737F08797D572CBECF2523 /* file ColorBandDetector.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ColorBandDetector.swift;
+			sourceTree = "<group>";
+		};
+		41BE60ED147D047E922A9D11 /* file ResistorCrop.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ResistorCrop.swift;
+			sourceTree = "<group>";
+		};
+		CA2EF119CD5804A8863E2356 /* file SourceCropView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SourceCropView.swift;
+			sourceTree = "<group>";
+		};
+		618A382A52C349E7A85B61F8 /* file CropGeometry.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = CropGeometry.swift;
+			sourceTree = "<group>";
+		};
+		980A6F79374D5E24AA0F1597 /* file ResistorCode.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ResistorCode.swift;
+			sourceTree = "<group>";
+		};
+		A714E4EA7F8048BF93AB742D /* file ConfidenceWarning.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ConfidenceWarning.swift;
+			sourceTree = "<group>";
+		};
+		FE60BFD0EFA6D65CA3835253 /* file ResultView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ResultView.swift;
+			sourceTree = "<group>";
+		};
+		41C06BA6E24B923548B66F31 /* file Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		E4148ECE03DC01F2EB1C5089 /* file product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = ResistorLens.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		64BB803C783169DF06609215 /* group root */ = {
+			isa = PBXGroup;
+			children = (
+				2FCF0CA161A5C465C061C184 /* ResistorLens */,
+				484AC2F6BAAE913494C64B4C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2FCF0CA161A5C465C061C184 /* group code */ = {
+			isa = PBXGroup;
+			children = (
+				1F4D72ECBC1ABD1B8BC214FF /* ResistorLensApp.swift */,
+				35ED761A44B69C14EDA99A9D /* SettingsView.swift */,
+				740F4F6A442F14AB2EF3FD45 /* EscapeClosingPanel.swift */,
+				6E750C46E55D8B6927B0973E /* AppSettings.swift */,
+				488B14F58699ED5A05D88343 /* ShortcutSpec.swift */,
+				CC4DF49EA463D80FBBC5073A /* AppDelegate.swift */,
+				4033DF366AC6DE41CC5BD4DE /* GlobalHotKey.swift */,
+				2D1099F1304EE30C2AD48650 /* ScreenCapture.swift */,
+				F640BD8083BA2768ED0DA84A /* SelectionOverlay.swift */,
+				70737F08797D572CBECF2523 /* ColorBandDetector.swift */,
+				41BE60ED147D047E922A9D11 /* ResistorCrop.swift */,
+				618A382A52C349E7A85B61F8 /* CropGeometry.swift */,
+				CA2EF119CD5804A8863E2356 /* SourceCropView.swift */,
+				980A6F79374D5E24AA0F1597 /* ResistorCode.swift */,
+				FE60BFD0EFA6D65CA3835253 /* ResultView.swift */,
+				A714E4EA7F8048BF93AB742D /* ConfidenceWarning.swift */,
+				8CED6D5921A7B71C742BE284 /* ResistorArtwork.swift */,
+				551EC3292A2483701163566B /* PermissionGuide.swift */,
+				16C88699B7A5C9FFA6D98F9A /* HoverDetector.swift */,
+				1860592CC42F0E883457812C /* HoverController.swift */,
+				BDEC75F73132A1B47C224963 /* ResistorLens.icns */,
+				41C06BA6E24B923548B66F31 /* Info.plist */,
+			);
+			path = ResistorLens;
+			sourceTree = "<group>";
+		};
+		484AC2F6BAAE913494C64B4C /* group products */ = {
+			isa = PBXGroup;
+			children = (
+				E4148ECE03DC01F2EB1C5089 /* ResistorLens.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		079F5613E86CF4AABAAA9D19 /* phase sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81042C772D00A9E66FB4091B /* HoverController.swift in Sources */,
+				B237F344EEC993D56D9EDA08 /* HoverDetector.swift in Sources */,
+				49566EF683838B5DA12A7008 /* PermissionGuide.swift in Sources */,
+				B87CC11771F1F001891F6980 /* ResistorArtwork.swift in Sources */,
+				506EBF5A91696665C64EDC10 /* ResistorLensApp.swift in Sources */,
+				D1FF1255D6BF62D1713907A5 /* SettingsView.swift in Sources */,
+				3470A607974674DD9A4367C0 /* EscapeClosingPanel.swift in Sources */,
+				E666070F5FAE703B6650EA5B /* AppSettings.swift in Sources */,
+				9ABFE194EF2AD6DD251D858A /* ShortcutSpec.swift in Sources */,
+				D3E7EF87D8A6409881AB1461 /* AppDelegate.swift in Sources */,
+				15E3ADD162F7DEB12A3551F0 /* GlobalHotKey.swift in Sources */,
+				940B95425F1C3ADD0018B0A3 /* ScreenCapture.swift in Sources */,
+				1D2378CF93E9E60E1C1BE2A4 /* SelectionOverlay.swift in Sources */,
+				B2F9B5707A03B088097B0E6C /* ColorBandDetector.swift in Sources */,
+				5DA404F148CF398BAE475BE0 /* ResistorCrop.swift in Sources */,
+				59E00215078341A68E980B81 /* CropGeometry.swift in Sources */,
+				20EDC7F6626F429FB92B97CB /* SourceCropView.swift in Sources */,
+				C290C9FA5908DA0A6398F8C0 /* ResistorCode.swift in Sources */,
+				93C6DDDE1A891464AF511819 /* ResultView.swift in Sources */,
+				A714E4EA7F8048BF93AB742C /* ConfidenceWarning.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C77B345FBC63FB2128506E2 /* phase frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E3428B72A91A6BA4A885B83E /* phase resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DC19964E62E6427D5D5B749D /* ResistorLens.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A161456A83E2AFA63F370672 /* target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 73BBEA927866325044D301C8 /* Build configuration list for PBXNativeTarget "ResistorLens" */;
+			buildPhases = (
+				079F5613E86CF4AABAAA9D19 /* Sources */,
+				7C77B345FBC63FB2128506E2 /* Frameworks */,
+				E3428B72A91A6BA4A885B83E /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ResistorLens;
+			productName = ResistorLens;
+			productReference = E4148ECE03DC01F2EB1C5089 /* ResistorLens.app */;
+			productType = "com.apple.product-type.application";
+		};
+		E2AEC700B05E058CCC3D14F6 /* project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = { A161456A83E2AFA63F370672 = { CreatedOnToolsVersion = 16.0; }; };
+			};
+			buildConfigurationList = 4B59586BF40D0EB7E1E03749 /* Build configuration list for PBXProject "ResistorLens" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = 64BB803C783169DF06609215;
+			productRefGroup = 484AC2F6BAAE913494C64B4C;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A161456A83E2AFA63F370672 /* ResistorLens */);
+		};
+		9B54C1A21F12DF4437919436 /* project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		D67A9B8EE1FF9586378AD3BC /* target Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ResistorLens/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.ResistorLens;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+			};
+			name = Debug;
+		};
+		1158C739730837EB153D30D5 /* project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				ONLY_ACTIVE_ARCH = NO;
+			};
+			name = Release;
+		};
+		E2AB082A35E5C74777B379F8 /* target Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ResistorLens/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.ResistorLens;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+			};
+			name = Release;
+		};
+		4B59586BF40D0EB7E1E03749 /* list project */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9B54C1A21F12DF4437919436 /* Debug */,
+				1158C739730837EB153D30D5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		73BBEA927866325044D301C8 /* list target */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D67A9B8EE1FF9586378AD3BC /* Debug */,
+				E2AB082A35E5C74777B379F8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = E2AEC700B05E058CCC3D14F6 /* Project object */;
+}
