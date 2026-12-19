@@ -105,6 +105,9 @@ enum ColorInspectionTests {
         check(inspect(captured, location)?.role == .multiplier)
         check(inspect(captured, location, option: false) == nil)
         check(inspect(captured, location, down: true) == nil)
+        // Deliberately leave clipping disabled so visibleRect may extend
+        // beyond an individual chip on macOS 14 and later.
+        check(inspect(sample, CGPoint(x: 67, y: 12)) == nil, "Gap between adjacent swatches")
         let chipCenter = CGPoint(x: 24, y: 12)
         check(inspect(sample, chipCenter)?.rgb == red.rgb, "Original sample")
         check(inspect(standard, chipCenter)?.color == .green, "Standard color")

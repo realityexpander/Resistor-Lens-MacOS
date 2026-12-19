@@ -175,9 +175,14 @@ final class InspectionSession {
         guard optionDown, !mouseDown else { return nil }
         for sensor in sensors.allObjects where sensor.window === window && !sensor.isHiddenOrHasHiddenAncestor {
             let local = sensor.convert(point, from: nil)
-            guard sensor.visibleRect.contains(local), let source = sensor.source else { continue }
-            return source.reading(at: local, size: sensor.bounds.size, scale: window.backingScaleFactor,
-                                  cache: preview)
+            // For non-clipping AppKit views visibleRect can span their entire
+            // parent. Test both rectangles so an adjacent chip cannot win.
+            guard sensor.bounds.contains(local), sensor.visibleRect.contains(local),
+                  let source = sensor.source else { continue }
+            if let value = source.reading(at: local, size: sensor.bounds.size,
+                                          scale: window.backingScaleFactor, cache: preview) {
+                return value
+            }
         }
         return nil
     }
