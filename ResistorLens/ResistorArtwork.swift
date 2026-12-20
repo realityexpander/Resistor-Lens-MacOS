@@ -131,9 +131,12 @@ extension BandColor {
 
     var standardFill: AnyShapeStyle {
         guard isMetal else { return AnyShapeStyle(swatch) }
-        let edge = self == .gold ? BandColor.yellow.swatch : BandColor.gray.swatch
-        return AnyShapeStyle(LinearGradient(colors: [edge, .white, edge],
-                                            startPoint: .top, endPoint: .bottom))
+        let finish = self == .gold ? MetalFinish.gold : MetalFinish.silver
+        return AnyShapeStyle(LinearGradient(stops: [
+            .init(color: Color(cgColor: MetalFinish.ink(finish.top)), location: 0),
+            .init(color: .white, location: finish.highlight),
+            .init(color: Color(cgColor: MetalFinish.ink(finish.bottom)), location: 1)
+        ], startPoint: .top, endPoint: .bottom))
     }
 }
 

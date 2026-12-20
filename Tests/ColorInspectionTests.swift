@@ -163,6 +163,8 @@ enum ColorInspectionTests {
         check(inspect(sample, chipCenter)?.decoded == "Multiplier = ×0.01")
         if failures == 0 { print("PASS sampled metal retains detection and RGB independently of standard edits") }
 
+        check(MetalFinish.gold.top == 0xA67C00 && MetalFinish.gold.bottom == 0xFFD700)
+        check(MetalFinish.silver.top == 0x5A626A && MetalFinish.silver.bottom == 0x8E969E)
         let bands: [BandColor] = [.yellow, .gray, .silver, .gold]
         preview.source = .decoded(bands)
         let renderer = ImageRenderer(content: ResistorIllustration(colors: bands, highContrastEdges: true)
@@ -181,16 +183,21 @@ enum ColorInspectionTests {
             func at(_ fraction: CGFloat) -> CGPoint {
                 CGPoint(x: cx, y: layout.body.minY + layout.height * fraction)
             }
-            for y: CGFloat in [0.15, 0.5, 0.85] {
+            let highlight: CGFloat = color == .gold ? 0.475 : 0.425
+            for y: CGFloat in [0.15, highlight, 0.85] {
                 check(inspect(preview, at(y)) == reference && reference?.color == color)
                 check(inspect(standard, CGPoint(x: 24, y: 24*y)) == reference)
                 let pixel = art.color(x: Int(cx * 2), y: Int(at(y).y * 2))
-                if y == 0.5 {
+                if y == highlight {
                     check(min(pixel.r, pixel.g, pixel.b) > 235, "Missing white center \(color): \(pixel)")
                 } else if color == .gold {
-                    check(pixel.r > 225 && pixel.g > 195 && pixel.b < 145, "Gold edge \(pixel)")
+                    if y < highlight {
+                        check(pixel.r < 225 && pixel.r > pixel.g && pixel.b < 145, "Dark gold \(pixel)")
+                    } else {
+                        check(pixel.r > 235 && pixel.g > 200 && pixel.b < 145, "Bright gold \(pixel)")
+                    }
                 } else {
-                    check(abs(pixel.r - pixel.b) < 10 && pixel.r < 205, "Silver edge \(pixel)")
+                    check(pixel.b > pixel.r && pixel.r < 205, "Cool silver \(pixel)")
                 }
             }
         }

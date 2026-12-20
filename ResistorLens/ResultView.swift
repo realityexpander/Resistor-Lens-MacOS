@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import AVFoundation
+import Combine
 
 // Fixed, saturated reference colors. Image matching uses the separate
 // pigment references in ColorBandDetector.
@@ -78,6 +79,20 @@ enum ReadingDirection {
     }
 }
 
+enum BandShortcut: Equatable {
+    case count(Int)
+    case menu(Int) // One-based position in the displayed reading.
+
+    static func match(_ key: String, modifiers: NSEvent.ModifierFlags, count: Int) -> Self? {
+        let flags = modifiers.intersection([.command, .shift, .option, .control])
+        if flags.isEmpty && key.lowercased() == "a" { return .count(0) }
+        guard key.count == 1, let number = Int(key) else { return nil }
+        if flags.isEmpty && (4...6).contains(number) { return .count(number) }
+        if flags == .command && (1...count).contains(number) { return .menu(number) }
+        return nil
+    }
+}
+
 @MainActor
 final class ResultState: ObservableObject {
     @Published var bandCount: Int
@@ -88,6 +103,22 @@ final class ResultState: ObservableObject {
     @Published private var chosenDirection: ReadingDirection?
     private let initialCount: Int
     let inspection = InspectionSession()
+    let menuRequests = PassthroughSubject<Int, Never>()
+    let bandMenus = NSMapTable<NSNumber, NSPopUpButton>.strongToWeakObjects()
+
+    func handleBandShortcut(_ event: NSEvent) -> Bool {
+        guard let key = event.charactersIgnoringModifiers,
+              let action = BandShortcut.match(key, modifiers: event.modifierFlags, count: bandCount)
+        else { return false }
+        if !event.isARepeat {
+            switch action {
+            case .count(let choice): selectCount(choice)
+            case .menu(let number): menuRequests.send(number)
+            }
+        }
+        return true
+    }
+
     let capturedCrop: CapturedResistorCrop?
     private let speaker = AVSpeechSynthesizer()
     private let speechSettings: AppSettings
@@ -346,7 +377,23 @@ struct ResultView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            results
+            ScrollViewReader { proxy in
+                results.onReceive(state.menuRequests) { number in
+                    let key = NSNumber(value: number)
+                    let target = state.bandMenus.object(forKey: key)
+                    if target.map({ $0.visibleRect.contains($0.bounds) }) != true {
+                        proxy.scrollTo(number, anchor: .center)
+                    }
+                    // Let SwiftUI place the row before AppKit anchors its native menu.
+                    DispatchQueue.main.async {
+                        guard number <= state.bandCount,
+                              let button = state.bandMenus.object(forKey: key),
+                              button.window?.isKeyWindow == true else { return }
+                        button.scrollToVisible(button.bounds)
+                        button.performClick(nil)
+                    }
+                }
+            }
             Divider()
             actions
                 .padding(.horizontal, 18)
@@ -390,7 +437,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v17 – Screen-image estimate")
+                    Text("v18 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -462,12 +509,13 @@ struct ResultView: View {
                 }
 
                 Picker("Number of bands", selection: Binding(get: { state.selectedCount }, set: state.selectCount)) {
-                    Text(state.selectedCount == 0 ? "Auto · \(state.detectedCount) found" : "Auto").tag(0)
+                    Text(state.selectedCount == 0 ? "Auto (A) · \(state.detectedCount) found" : "Auto (A)").tag(0)
                     Text("4 bands").tag(4)
                     Text("5 bands").tag(5)
                     Text("6 bands").tag(6)
                 }
                 .pickerStyle(.segmented)
+                .help("Press A for Auto, or 4, 5 or 6 to set the band count.")
 
                 HStack(spacing: 8) {
                     let reviewCount = state.bandsNeedingReview(threshold: settings.warningThreshold)
@@ -486,7 +534,7 @@ struct ResultView: View {
                 }
                 .accessibilityElement(children: .combine)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Band editor").font(.headline)
                         Text(state.activeDirection.label).font(.subheadline.bold())
@@ -521,22 +569,15 @@ struct ResultView: View {
 
                                 Spacer(minLength: 6)
 
-                                Picker("Band \(position + 1) \(role.title)", selection: Binding(
-                                    get: { state.entries[index].color },
-                                    set: { state.setColor($0, at: index) }
-                                )) {
-                                    ForEach(role.allowedColors) { option in
-                                        Text(role.menuLabel(for: option)).tag(option)
-                                    }
-                                    if !role.allowedColors.contains(color) {
-                                        Text("\(color.rawValue) — invalid for this position")
-                                            .tag(color)
-                                    }
+                                HStack(spacing: 6) {
+                                    BandColorPopup(state: state, number: position + 1, index: index,
+                                                   role: role, color: color)
+                                        .frame(width: 200, height: 24)
+                                    Text("⌘\(position + 1)")
+                                        .font(.callout.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
                                 }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
-                                .frame(width: 200, alignment: .trailing)
-                                .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
                             }
                             if let match = state.entries[index].comparison,
                                role.allowedColors.contains(match.primary),
@@ -547,9 +588,10 @@ struct ResultView: View {
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 5)
                         .background(Color(nsColor: .controlBackgroundColor).opacity(0.55),
                                     in: RoundedRectangle(cornerRadius: 9))
+                        .id(position + 1)
                     }
                 }
 
@@ -692,6 +734,62 @@ private struct BandChoices: View {
     }
 }
 
+/// Mouse and keyboard activate the same menu. The number follows the displayed
+/// order while index maps a selection back to its original captured band.
+struct BandColorPopup: NSViewRepresentable {
+    let state: ResultState
+    let number: Int
+    let index: Int
+    let role: BandRole
+    let color: BandColor
+
+    @MainActor final class Coordinator: NSObject {
+        var popup: BandColorPopup
+        init(_ popup: BandColorPopup) { self.popup = popup }
+
+        @objc func choose(_ sender: NSPopUpButton) {
+            guard let name = sender.selectedItem?.representedObject as? String,
+                  let selected = BandColor(rawValue: name),
+                  popup.role.allowedColors.contains(selected) else { return }
+            popup.state.setColor(selected, at: popup.index)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.choose(_:))
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.popup = self
+        configure(button)
+    }
+
+    func configure(_ button: NSPopUpButton) {
+        let allowed = role.allowedColors
+        var choices = allowed
+        if !allowed.contains(color) { choices.append(color) }
+        let titles = choices.map {
+            allowed.contains($0) ? role.menuLabel(for: $0) : "\($0.rawValue) — invalid for this position"
+        }
+        if button.itemTitles != titles {
+            button.removeAllItems()
+            for (option, title) in zip(choices, titles) {
+                button.addItem(withTitle: title)
+                button.lastItem?.representedObject = option.rawValue
+            }
+        }
+        if let selected = choices.firstIndex(of: color) { button.selectItem(at: selected) }
+        button.setAccessibilityLabel("Band \(number), \(role.title), \(state.confidenceLabel(for: index)), Command \(number)")
+        state.bandMenus.setObject(button, forKey: NSNumber(value: number))
+    }
+}
+
 private struct BandSwatches: View {
     let entry: BandEntry
     let role: BandRole
@@ -710,7 +808,7 @@ private struct BandSwatches: View {
 
     private func chip(_ title: String, name: String, fill: AnyShapeStyle,
                       reading: ColorReading?) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             Text(name)
                 .font(.subheadline.bold())
                 .lineLimit(1)

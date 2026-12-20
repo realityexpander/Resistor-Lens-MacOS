@@ -58,6 +58,21 @@ struct ColorReading: Equatable {
     }
 }
 
+/// Shared sRGB stops for the preview, standard swatches and inspector.
+struct MetalFinish {
+    let top: Int
+    let highlight: CGFloat
+    let bottom: Int
+    static let gold = MetalFinish(top: 0xA67C00, highlight: 0.475, bottom: 0xFFD700)
+    static let silver = MetalFinish(top: 0x5A626A, highlight: 0.425, bottom: 0x8E969E)
+
+    static func ink(_ rgb: Int) -> CGColor {
+        NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1).cgColor
+    }
+}
+
 /// Coordinates are in macOS points. AppKit rasterizes at the display's native scale.
 enum ColorPlot {
     static let size = CGSize(width: 350, height: 204)
@@ -119,11 +134,7 @@ final class ColorInformationView: NSView {
     static func paint(_ reading: ColorReading, in c: CGContext) {
         let white = NSColor.white.cgColor
         let black = NSColor.black.cgColor
-        func ink(_ rgb: Int) -> CGColor {
-            NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
-                    green: CGFloat((rgb >> 8) & 255) / 255,
-                    blue: CGFloat(rgb & 255) / 255, alpha: 1).cgColor
-        }
+        let ink = MetalFinish.ink
         func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat,
                    _ weight: NSFont.Weight = .semibold, align: NSTextAlignment = .center) {
             let string = NSAttributedString(string: text, attributes: [
@@ -140,9 +151,10 @@ final class ColorInformationView: NSView {
             c.addLine(to: b)
             c.strokePath()
         }
-        func fill(_ path: CGPath, from start: CGPoint, to end: CGPoint, colors: [Int]) {
+        func fill(_ path: CGPath, from start: CGPoint, to end: CGPoint, colors: [Int], locations: [CGFloat] = []) {
+            let stops = locations.isEmpty ? colors.indices.map { CGFloat($0) / CGFloat(colors.count - 1) } : locations
             guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                            colors: colors.map(ink) as CFArray, locations: nil) else { return }
+                                            colors: colors.map(ink) as CFArray, locations: stops) else { return }
             c.saveGState()
             c.addPath(path)
             c.clip()
@@ -209,7 +221,13 @@ final class ColorInformationView: NSView {
             line(CGPoint(x: gray.maxX, y: y), CGPoint(x: gray.maxX + 5, y: y), white, 1)
         }
         let metal = ColorPlot.metal
-        bar(metal, [0xFFBA00, 0xF1CC59, 0xE8DFBA, 0xF4F6FB, 0xACB0BA, 0x535864, 0x272931])
+        let path = CGPath(roundedRect: metal, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        let gold = MetalFinish.gold, silver = MetalFinish.silver
+        fill(path, from: CGPoint(x: metal.midX, y: metal.minY),
+             to: CGPoint(x: metal.midX, y: metal.maxY),
+             colors: [gold.top, 0xFFFFFF, gold.bottom, silver.top, 0xFFFFFF, silver.bottom],
+             locations: [0, gold.highlight / 2, 0.499, 0.501, (1 + silver.highlight) / 2, 1])
+        outline(path, ink(0xABB3BC), 1)
         label("Gold", metal.midX, 11, 12, .bold)
         label("Silver", metal.midX, 134, 12, .bold)
         line(CGPoint(x: metal.minX - 4, y: metal.midY), CGPoint(x: metal.maxX + 4, y: metal.midY), white, 2)

@@ -123,6 +123,42 @@ enum ManualTests {
         check(six.currentColors == HoverDetectorTests.six)
         if failures == 0 { print("PASS manual genuine 5/6, repeated digits, full-line refits and correction tracking") }
 
+        // AppKit controls in displayed order, including a reading from 2 to 1.
+        let editing = make(ambiguous)
+        editing.selectDirection(.backward)
+        let menu = BandColorPopup(state: editing, number: 2,
+                                  index: editing.activeDirection.index(1, count: 4),
+                                  role: .digit(2), color: editing.displayColors[1])
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        menu.configure(button)
+        check(button.titleOfSelectedItem == "Red = 2")
+        check(editing.bandMenus.object(forKey: 2) === button)
+        button.selectItem(withTitle: "Orange = 3")
+        menu.makeCoordinator().choose(button)
+        check(editing.entries[2].color == .orange && editing.reading?.ohms == 13)
+
+        var requested: [Int] = []
+        let observer = six.menuRequests.sink { requested.append($0) }
+        defer { observer.cancel() }
+        func key(_ text: String, _ modifiers: NSEvent.ModifierFlags = []) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                        timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                        charactersIgnoringModifiers: text, isARepeat: false, keyCode: 0)!
+            return six.handleBandShortcut(event)
+        }
+        for count in 4...6 {
+            check(key(String(count)) && six.selectedCount == count)
+            requested.removeAll()
+            for number in 1...6 {
+                check(key(String(number), .command) == (number <= count))
+            }
+            check(requested == Array(1...count) && six.selectedCount == count)
+        }
+        check(!key("1") && !key("4", .option) && !key("5", [.command, .shift]))
+        check(!key("a", .command) && !key("7", .command))
+        check(key("a") && six.selectedCount == 0 && six.bandCount == 6)
+        if failures == 0 { print("PASS band count hotkeys, visible Command-number menus and reverse-order popup edits") }
+
         // Render a known white frame under the actual manual capture overlay.
         let width = 900, height = 280
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,

@@ -34,6 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.showSettings()
                 return nil
             }
+            if let self, let panel = self.resultWindow, panel.isKeyWindow,
+               event.window === panel, !self.menuOpen, NSEvent.pressedMouseButtons == 0,
+               self.retainedResult?.handleBandShortcut(event) == true {
+                return nil
+            }
             return event
         }
 
@@ -259,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.messageText = "Resistor Radar"
         alert.informativeText = """
-        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Select a reading to use it for the preview, band editor, Copy and Speak. Use Auto or select a band count to rescan the whole line. In the result window, press F to flip the endpoints, S to speak, ⌘C to copy, or T to try again. Hold Option over the captured image, decoded resistor or either band swatch to inspect a color. Option-drag the captured image to pan.
+        Press \(settings.activationShortcut.displayName) and drag from the start of the resistor colors to the end of the last band. Drag 1 or 2 for live readings. Select a reading to use it for the preview, band editor, Copy and Speak. Press A for Auto or 4, 5 or 6 to set the band count. Press ⌘ plus a band number to open its color menu. In the result window, press F to flip the endpoints, S to speak, ⌘C to copy, or T to try again. Hold Option over the captured image, decoded resistor or either band swatch to inspect a color. Option-drag the captured image to pan.
 
         Press \(settings.hoverShortcut.displayName) to start Hover Detect. Place the cursor point at either end of the resistor body. The beam looks along the body, across all the bands. A reading must exceed \(settings.radarThreshold)% average confidence.
 
