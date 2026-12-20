@@ -31,7 +31,7 @@ struct PhotoBenchmark {
         var shifted = 0, trials = 0, traced = 0, total = 0
         var times: [Double] = []
         #if MANUAL_REGIONS
-        var radarExact = 0, radarMiss = 0
+        var radarExact = 0, radarMiss = 0, jitterExact = 0, jitterMiss = 0
         #endif
         for (i, fixture) in cases.enumerated() {
             let (photo, x1, y1, x2, y2, expected) = fixture
@@ -70,6 +70,13 @@ struct PhotoBenchmark {
             if found?.reading == wanted { radarExact += 1 }
             if found == nil { radarMiss += 1 }
             print("Radar \(i+1): \(found?.reading.fullDescription ?? "no hit") vs \(wanted?.fullDescription ?? "?"), \(radar.first?.agreements ?? 0) agreeing")
+            // Separately exercise the default, randomized starting offsets.
+            // Report this comparison without using it as a deterministic test.
+            let jittered = HoverDetector.matches(image: image, cursor: tip, sensitivity: 1, radius: 300,
+                                                threshold: 60, jitter: 15, pixelScale: scale).first?.result
+            if jittered?.reading == wanted { jitterExact += 1 }
+            if jittered == nil { jitterMiss += 1 }
+            print("Jittered \(i+1): \(jittered?.reading.fullDescription ?? "no hit")")
             traced += result.bands.filter { $0.region != nil }.count
             total += result.bands.count
             print("Regions \(i+1) samples: \(result.bands.map { $0.region?.sampleCount ?? 0 })")
@@ -86,6 +93,7 @@ struct PhotoBenchmark {
         }
         #if MANUAL_REGIONS
         print("Hover comparison, fixed tip: \(radarExact)/\(read) exact, \(radarMiss) no hit")
+        print("Hover comparison, jitter 15: \(jitterExact)/\(read) exact, \(jitterMiss) no hit")
         print("2D sample coverage \(traced)/\(total) detected bands")
         #endif
         let median = times.isEmpty ? 0 : times.sorted()[times.count / 2]

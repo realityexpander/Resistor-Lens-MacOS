@@ -162,18 +162,13 @@ enum HoverDetector {
                 let detection = ColorBandDetector.detect(pixels: pixels, pixelStart: candidate.start,
                                                          pixelEnd: candidate.end)
                 let bands = detection.bands
-                #if MANUAL_REGIONS
-                let mean = bands.reduce(0) { $0 + $1.confidencePercent } / max(1, bands.count)
-                let bearing = Int((candidate.axis.angle * 180 / .pi).rounded())
-                print("Axis \(bearing)° \(Int(candidate.axis.distance)) \(candidate.transverse ? "profile" : "direct") \(bands.map(\.color.rawValue)) \(mean)% \(bands.filter { $0.region != nil }.count) regions")
-                #endif
                 guard let first = bands.first?.fraction, let last = bands.last?.fraction,
                       first.lowerBound < 0.14, last.upperBound > 0.86,
                       Set(bands.map(\.color)).count > 1,
                       let reading = HoverReading(bands: bands, threshold: threshold) else { continue }
                 var axis = candidate.axis
                 if candidate.transverse {
-                    guard let verified = verifyAxis(candidate, bands: bands, scale: pixelScale) else { continue }
+                    guard let verified = verifyAxis(candidate, bands: bands, cursor: cursor, scale: pixelScale) else { continue }
                     axis = verified
                 }
                 // Keep reliability separate from the reported confidence.
@@ -345,18 +340,28 @@ enum HoverDetector {
     /// A chord exiting through the side of a resistor can resemble a
     /// shorter component. Check the measured 2D paint on both sides of
     /// the proposed axis and use it to size the outline.
-    private static func verifyAxis(_ proposal: Proposal, bands: [BandEstimate], scale: Double) -> RadarAxis? {
+    private static func verifyAxis(_ proposal: Proposal, bands: [BandEstimate], cursor: CGPoint, scale: Double) -> RadarAxis? {
         let axis = proposal.axis
         let dx = cos(axis.angle), dy = sin(axis.angle)
         let span = hypot(proposal.end.x - proposal.start.x, proposal.end.y - proposal.start.y) / scale
         var widths: [Double] = []
+        var centers: [(along: Double, across: Double)] = []
         for (index, band) in bands.enumerated() {
             guard let region = band.region else { continue }
             var below = 0.0, above = 0.0
+            var first = Double.infinity, last = -Double.infinity
             for p in region.outline {
-                let y = ((p.y - proposal.start.y) * dx - (p.x - proposal.start.x) * dy) / scale
+                let u = Double(p.x) / scale - Double(cursor.x + axis.offset.x)
+                let v = Double(p.y) / scale - Double(cursor.y + axis.offset.y)
+                let x = u * dx + v * dy
+                let y = v * dx - u * dy
+                first = min(first, x)
+                last = max(last, x)
                 below = max(below, -y)
                 above = max(above, y)
+            }
+            if first < last {
+                centers.append(((first + last) * 0.5, (above - below) * 0.5))
             }
             // A shifted start must come from a configured jitter probe.
             // A steep angle must not silently translate the cursor sideways.
@@ -365,8 +370,23 @@ enum HoverDetector {
             if min(below, above) >= 0.075 * span { widths.append((below + above) * 0.5) }
         }
         guard widths.count >= (bands.count + 1) / 2 else { return nil }
-        let half = widths.sorted()[widths.count / 2] + 2
-        return RadarAxis(angle: axis.angle, length: axis.length, halfWidth: half, offset: axis.offset)
+        let half = widths.sorted()[widths.count / 2]
+        // Project the measured centers back to the tip. A steep diagonal
+        // can pass through the middle yet start well to one side. Use only
+        // widely spaced pairs so a broken edge has little leverage.
+        if centers.count >= 3 {
+            var intercepts: [Double] = []
+            for (i, a) in centers.enumerated() {
+                for b in centers.dropFirst(i + 1) where b.along - a.along > span * 0.35 {
+                    let slope = (b.across - a.across) / (b.along - a.along)
+                    intercepts.append(a.across - a.along * slope)
+                }
+            }
+            if intercepts.count >= 2 && abs(intercepts.sorted()[intercepts.count / 2]) > 0.46 * half {
+                return nil
+            }
+        }
+        return RadarAxis(angle: axis.angle, length: axis.length, halfWidth: half + 2, offset: axis.offset)
     }
 
     /// Ray from the lead. A short margin behind the tip lets the user
@@ -596,7 +616,7 @@ struct RadarMatch {
                 let average = agreeing.reduce(0.0) { $0 + $1.rank } / count
                 // Corroboration has diminishing returns. Penalize disagreement
                 // at the same location, never a separate nearby component.
-                let support = 18 * (1 - 1 / count) - 8 * (1 - count / Double(neighbors.count))
+                let support = 18 * (1 - 1 / count) - 30 * (1 - count / Double(neighbors.count))
                 let score = 0.6 * average + 0.4 * hit.rank + support
                 if score > best {
                     best = score
