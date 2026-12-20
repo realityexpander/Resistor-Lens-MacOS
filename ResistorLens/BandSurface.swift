@@ -140,16 +140,31 @@ struct BandSurface {
         let curve = (0...stop).map { x in dips.map { $0[x] }.sorted()[rows.count / 2] }
         func mean(_ range: Span) -> Double { curve[range].reduce(0,+) / Double(range.count) }
         var location = half, best = 0.0
+        var glint = half, strongest = 0.0
         for x in half...limit {
-            let dip = mean((x - half)...(x + half))
+            let window = (x - half)...(x + half)
+            let dip = mean(window)
             if dip > best { location = x; best = dip }
+            // A metal stripe can be brighter than ceramic on one flank
+            // and darker on the other. Measure the swing after subtracting
+            // the neighboring body, so a continuous bright line cancels out.
+            let offsets = dips.map { $0[window].sorted()[half] }.sorted()
+            let bright = offsets[offsets.count / 8]
+            let dark = offsets[offsets.count * 7 / 8]
+            if bright < -22, dark > 15, dark - bright > strongest {
+                glint = x
+                strongest = dark - bright
+            }
         }
         let core = (location - half)...(location + half)
         let support = dips.filter { row in row[core].sorted()[half] > 5 }.count
         let shoulder = location + 2 * half
-        guard best >= 8, support * 3 >= rows.count * 2,
-              best - mean(shoulder...min(stop, shoulder + half)) > 4,
-              location <= half + 1 || best - mean(0...max(0, location - 2 * half)) > 4 else { return nil }
+        let trough = best >= 8 && support * 3 >= rows.count * 2 &&
+            best - mean(shoulder...min(stop, shoulder + half)) > 4 &&
+            (location <= half + 1 || best - mean(0...max(0, location - 2 * half)) > 4)
+        if strongest > 52 {
+            location = glint
+        } else if !trough { return nil }
         let lo = max(0, location - pitch / 2), hi = location + pitch / 2
         return left ? lo...hi : (width - 1 - hi)...(width - 1 - lo)
     }
@@ -300,15 +315,27 @@ struct BandSurface {
     }
 
     private func compare(band: BandEstimate, light: Evidence, color: RGB,
-                         body: RGB, faint: Bool) -> Match? {
+                         body: RGB, faint: Bool, prior: BandColor?, tolerance: Bool) -> Match? {
         let paint: BandColor
         let metal: BandColor
         let warm = color.r > 100 && color.r + 14 >= color.g && color.g - color.b > 15
+        // A highlight used for white balance may itself be tinted.
+        // Keep both readings available if the two estimates disagree
+        // and a warm tint remains even after compensation.
+        let raw = light.diffuse
+        if prior == .gold && band.color == .silver && raw.b + 24 < color.b &&
+            warm && raw.chroma > raw.high * 0.35 {
+            return Match(band: band, metal: .gold, paint: .silver, score: 0.55,
+                         reason: "Warm tint remains after lighting correction")
+        }
+        let amberReflection = tolerance && warm && color.b > 28 && color.g > 76 &&
+            color.chroma < 0.76 * color.high && color.g - color.b > 0.28 * color.chroma &&
+            (light.metallic >= 0.32 || light.variation >= 56)
         let coolReflection = body.b - body.r > 70 && color.b > color.g && color.g > color.r &&
             color.r > 0.60 * color.b && light.shared && light.variation > 40
-        if warm && (faint || [.gold, .yellow].contains(band.color)) {
+        if warm && (faint || amberReflection || [.gold, .yellow].contains(band.color)) {
             metal = .gold
-            paint = .yellow
+            paint = (amberReflection || faint) && band.color != .gold ? band.color : .yellow
         } else if coolReflection || (color.light > 94 && color.chroma < color.high * 0.22 &&
                                       [.silver, .white, .gray].contains(band.color)) {
             metal = .silver
@@ -326,13 +353,14 @@ struct BandSurface {
         } else if !faint && !coolReflection {
             score = band.color == metal ? max(0.54, score) : min(0.46, score)
         }
-        if faint || coolReflection { score = max(0.57, score) }
+        if faint || coolReflection || amberReflection { score = max(0.57, score) }
         let reason: String
         if faint { reason = "Faint stripe beside a wide gap" }
         else if coolReflection { reason = "Cool reflection on a blue body" }
+        else if amberReflection { reason = "Warm reflection in the tolerance band" }
         else if light.metallic > 0.38 { reason = "Local reflection or fine sparkle" }
         else if light.shared { reason = "Reflection shared with nearby bands" }
-        else { reason = "Similar colors in the unlit portion of the band" }
+        else { reason = "Similar colors outside the highlight" }
         return Match(band: band, metal: metal, paint: paint, score: score, reason: reason)
     }
 
@@ -359,6 +387,7 @@ struct BandSurface {
         var result = bands
         for (i, match) in matches {
             var score = match.score
+            if !allows(match.metal, i) && !allows(match.metal, n - 1 - i) { continue }
             if forward != backward {
                 let position = forward ? i : n - 1 - i
                 if !allows(match.metal, position) {
@@ -470,8 +499,15 @@ struct BandSurface {
                                         sample: rgb, fraction: band.fraction)
                 }
             }
+            // The tolerance band is fourth for four bands and fifth
+            // for five or six. Test both directions without moving the line.
+            let tolerance = spans.count == 4 ? 3 : 4
+            let possibleTolerance = i == tolerance || spans.count - 1 - i == tolerance
+            let center = Double(span.lowerBound + span.upperBound) / (2 * Double(width - 1))
+            let prior = initial.first { $0.fraction?.contains(center) == true }?.color
             if let match = compare(band: band, light: light, color: corrected,
-                                   body: body, faint: recovered == span) {
+                                   body: body, faint: recovered == span,
+                                   prior: prior, tolerance: possibleTolerance) {
                 comparisons[i] = match
             }
             bands.append(band)

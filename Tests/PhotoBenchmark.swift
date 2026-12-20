@@ -10,21 +10,27 @@ import ImageIO
 struct PhotoBenchmark {
     static func main() {
         let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-        let cases: [(Int, Int, Int, Int, [BandColor])] = [
-            (143,218,274,191, [.gold, .black, .red, .brown]),
-            (252,276,386,255, [.gold, .brown, .black, .orange]),
-            (135,174,270,176, [.green, .brown, .brown, .gold]),
-            (161,162,294,165, [.gold, .brown, .blue, .green]),
-            (357,353,491,373, [.violet, .green, .orange, .gold]),
-            (330,213,455,211, [.gold, .red, .violet, .yellow]),
-            (449,260,589,299, [.gold, .red, .blue, .green]),
-            (342,294,476,335, [.violet, .green, .orange, .gold]),
-            (1090,2350,1687,2335, [.brown, .red, .black, .silver, .brown])
+        let cases: [(Int, Int, Int, Int, Int, [BandColor])] = [
+            (1,143,218,274,191, [.gold, .black, .red, .brown]),
+            (2,252,276,386,255, [.gold, .brown, .black, .orange]),
+            (3,135,174,270,176, [.green, .brown, .brown, .gold]),
+            (4,161,162,294,165, [.gold, .brown, .blue, .green]),
+            (5,357,353,491,373, [.violet, .green, .orange, .gold]),
+            (6,330,213,455,211, [.gold, .red, .violet, .yellow]),
+            (7,449,260,589,299, [.gold, .red, .blue, .green]),
+            (8,342,294,476,335, [.violet, .green, .orange, .gold]),
+            (9,1090,2350,1687,2335, [.brown, .red, .black, .silver, .brown]),
+            // Additional visual checks. Labels read by eye, no source values.
+            (10,348,145,680,145, [.green, .blue, .orange, .gold]),
+            (11,456,80,634,80, [.gold, .red, .black, .brown]),
+            (11,387,283,665,283, [.brown, .black, .red, .gold]),
+            (11,266,534,791,534, [.brown, .black, .red, .gold]),
+            (12,58,72,232,72, [.brown, .black, .black, .gold])
         ]
         var exact = 0, metal = 0, read = 0, reversed = 0
         for (i, fixture) in cases.enumerated() {
-            let (x1, y1, x2, y2, expected) = fixture
-            let file = folder.appendingPathComponent("\(i+1).jpg")
+            let (photo, x1, y1, x2, y2, expected) = fixture
+            let file = folder.appendingPathComponent("\(photo).jpg")
             guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
                   let pixels = ImagePixels(image: image) else {
