@@ -8,6 +8,7 @@ struct BandEstimate {
     /// Interior sample before any palette substitution, and its position on the scan.
     var sample: RGB? = nil
     var fraction: ClosedRange<Double>? = nil
+    var comparison: BandComparison? = nil
 }
 
 struct DetectionResult {
@@ -29,7 +30,7 @@ struct RGB: Equatable {
                    g: values.reduce(0) { $0 + $1.g } / Double(values.count),
                    b: values.reduce(0) { $0 + $1.b } / Double(values.count))
     }
-    fileprivate var lab: Lab {
+    var lab: Lab {
         func linear(_ x: Double) -> Double {
             let c = x / 255.0
             return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
@@ -47,7 +48,7 @@ struct RGB: Equatable {
     }
 }
 
-private struct Lab {
+struct Lab {
     var l: Double, a: Double, b: Double
     func distance(to other: Lab) -> Double {
         sqrt(pow(l - other.l, 2) + pow(a - other.a, 2) + pow(b - other.b, 2))
@@ -177,7 +178,9 @@ enum ColorBandDetector {
         }
         let candidates = correctDimNeutrals(align(probes))
         let forced = (4...6).contains(preferredCount)
-        let bands = fit(candidates, count: forced ? preferredCount : 0)
+        let initial = fit(candidates, count: forced ? preferredCount : 0)
+        let surface = BandSurface(pixels: pixels, start: start, end: end)
+        let bands = surface?.refine(initial, preferredCount: preferredCount) ?? initial
         let n = bands.count
         let note: String
         if n < (forced ? preferredCount : 4) {
@@ -302,7 +305,7 @@ enum ColorBandDetector {
 
     // Hue is more stable than absolute lightness in the shadow of the cylinder.
     // Keep the measured RGB unchanged for inspection and flag ambiguous matches.
-    private static func pigment(_ c: RGB, nearest: BandColor) -> BandColor {
+    static func pigment(_ c: RGB, nearest: BandColor) -> BandColor {
         let high = max(c.r, c.g, c.b)
         let spread = high - min(c.r, c.g, c.b)
         if high < 96 && spread < 28 { return .black }
@@ -438,6 +441,11 @@ enum ColorBandDetector {
     /// Match an individual magnifier pixel without imposing the stripe-width test.
     static func nearestColor(to pixel: RGB) -> BandColor { nearest(to: pixel.lab).color }
 
+    static func distance(_ color: RGB, to reference: BandColor) -> Double {
+        guard let swatch = referenceLabs.first(where: { $0.0 == reference }) else { return .infinity }
+        return color.lab.distance(to: swatch.1)
+    }
+
     private static func nearest(to sample: Lab) -> (color: BandColor, distance: Double, second: Double) {
         let matches = referenceLabs.map { ($0.0, sample.distance(to: $0.1)) }
             .sorted { $0.1 < $1.1 }
@@ -468,7 +476,7 @@ enum ColorBandDetector {
         return BandEstimate(color: match.color, confidencePercent: match.confidence, sample: mean)
     }
 
-    private static func classify(region: [RGB], contrast: Double,
+    static func classify(region: [RGB], contrast: Double,
                                  size: Int) -> (color: BandColor, confidence: Int) {
         guard !region.isEmpty else { return (.unknown, 0) }
         let mean = RGB.average(region).lab

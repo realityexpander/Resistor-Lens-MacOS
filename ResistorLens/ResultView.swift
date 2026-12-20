@@ -38,6 +38,7 @@ struct BandEntry {
     var manuallyEdited: Bool = false
     var sample: RGB? = nil
     var fraction: ClosedRange<Double>? = nil
+    var comparison: BandComparison? = nil
 }
 
 enum ReadingDirection {
@@ -85,7 +86,7 @@ final class ResultState: ObservableObject {
     private static func makeEntries(_ detection: DetectionResult) -> [BandEntry] {
         var rows = detection.bands.prefix(6).map {
             BandEntry(color: $0.color, confidencePercent: $0.confidencePercent,
-                      sample: $0.sample, fraction: $0.fraction)
+                      sample: $0.sample, fraction: $0.fraction, comparison: $0.comparison)
         }
         while rows.count < 6 { rows.append(BandEntry(color: .unknown, confidencePercent: nil)) }
         return rows
@@ -252,8 +253,10 @@ final class ResultState: ObservableObject {
     }
 
     func warningAssessment(averageThreshold: Int, criticalThreshold: Int) -> ConfidenceWarningAssessment {
-        ConfidenceWarningAssessment.evaluate(entries.prefix(bandCount).map { entry in
-            ConfidenceWarningInput(confidencePercent: entry.confidencePercent,
+        let direction = activeDirection
+        return ConfidenceWarningAssessment.evaluate((0..<bandCount).map { position in
+            let entry = entries[direction.index(position, count: bandCount)]
+            return ConfidenceWarningInput(confidencePercent: entry.confidencePercent,
                                    manuallyEdited: entry.manuallyEdited)
         }, averageThreshold: averageThreshold, criticalThreshold: criticalThreshold)
     }
@@ -327,7 +330,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v15 – Screen-image estimate")
+                    Text("v16 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -438,41 +441,50 @@ struct ResultView: View {
                         let role = BandRole.at(position, total: state.bandCount)
                         let color = state.entries[index].color
 
-                        HStack(spacing: 12) {
-                            BandSwatches(entry: state.entries[index], role: role, session: state.inspection)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Band \(position + 1) · \(role.title)")
-                                    .font(.subheadline.weight(.medium))
-                                Text(state.confidenceLabel(for: index))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                if !state.entries[index].manuallyEdited,
-                                   let confidence = state.entries[index].confidencePercent,
-                                   confidence < settings.warningThreshold {
-                                    Label("Review color", systemImage: "exclamationmark.triangle")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 12) {
+                                BandSwatches(entry: state.entries[index], role: role, session: state.inspection)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Band \(position + 1) · \(role.title)")
+                                        .font(.subheadline.weight(.medium))
+                                    Text(state.confidenceLabel(for: index))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if !state.entries[index].manuallyEdited,
+                                       let confidence = state.entries[index].confidencePercent,
+                                       confidence < settings.warningThreshold {
+                                        Label("Review color", systemImage: "exclamationmark.triangle")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
+
+                                Spacer(minLength: 6)
+
+                                Picker("Band \(position + 1) \(role.title)", selection: Binding(
+                                    get: { state.entries[index].color },
+                                    set: { state.setColor($0, at: index) }
+                                )) {
+                                    ForEach(role.allowedColors) { option in
+                                        Text(role.menuLabel(for: option)).tag(option)
+                                    }
+                                    if !role.allowedColors.contains(color) {
+                                        Text("\(color.rawValue) — invalid for this position")
+                                            .tag(color)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .frame(width: 200, alignment: .trailing)
+                                .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
+                            }
+                            if let match = state.entries[index].comparison,
+                               role.allowedColors.contains(match.primary),
+                               role.allowedColors.contains(match.alternate) {
+                                BandChoices(match: match, selected: color, role: role) {
+                                    state.setColor($0, at: index)
                                 }
                             }
-
-                            Spacer(minLength: 6)
-
-                            Picker("Band \(position + 1) \(role.title)", selection: Binding(
-                                get: { state.entries[index].color },
-                                set: { state.setColor($0, at: index) }
-                            )) {
-                                ForEach(role.allowedColors) { option in
-                                    Text(role.menuLabel(for: option)).tag(option)
-                                }
-                                if !role.allowedColors.contains(color) {
-                                    Text("\(color.rawValue) — invalid for this position")
-                                        .tag(color)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(width: 200, alignment: .trailing)
-                            .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -596,6 +608,40 @@ private struct ConfidenceBanner: View {
         .background(Color(red: 1, green: 0.87, blue: 0.26), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.black, lineWidth: 1.5))
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct BandChoices: View {
+    let match: BandComparison
+    let selected: BandColor
+    let role: BandRole
+    let choose: (BandColor) -> Void
+
+    private func option(_ color: BandColor, _ percent: Int) -> some View {
+        Button {
+            choose(color)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: selected == color ? "checkmark.circle.fill" : "circle")
+                Text("\(color.rawValue) \(percent)%")
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+            }
+        }
+        .controlSize(.small)
+        .help("Use \(role.menuLabel(for: color)). Relative match scores only compare these two colors.")
+        .accessibilityLabel("\(role.menuLabel(for: color)), \(percent) percent relative match")
+        .accessibilityAddTraits(selected == color ? .isSelected : [])
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Relative match").font(.caption.weight(.medium))
+            option(match.primary, match.primaryPercent)
+            option(match.alternate, 100 - match.primaryPercent)
+            Text(match.reason).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

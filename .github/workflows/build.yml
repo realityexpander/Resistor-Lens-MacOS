@@ -10,19 +10,23 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Compile universal macOS app
         run: |
           xcodebuild -project ResistorLens.xcodeproj -target ResistorLens -configuration Release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY="-" CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/products" build
           app="$RUNNER_TEMP/products/Resistor Radar.app"
           lipo "$app/Contents/MacOS/Resistor Radar" -verify_arch arm64 x86_64
           test -s "$app/Contents/Resources/ResistorLens.icns"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "15"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "16"
           codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v15.zip"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v16.zip"
+      - name: Compare annotated camera photos with v15
+        run: bash Tests/compare_photos.sh
       - name: Test decoding, magnifier, hover detection and confidence
         run: bash Tests/run_all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ResistorRadar-macOS-v15
-          path: ResistorRadar-v15.zip
+          name: ResistorRadar-macOS-v16
+          path: ResistorRadar-v16.zip
           if-no-files-found: error

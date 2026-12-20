@@ -245,13 +245,6 @@ enum HoverDetector {
         }
         guard Set(bands.map(\.color)).count > 1 else { return nil }
 
-        // If both directions decode, prefer the wider gap before the tolerance band.
-        let toleranceGap = stripes.count == 4 ? 2 : 3
-        let otherGap = spacing.count - 1 - toleranceGap
-        if spacing[otherGap] > spacing[toleranceGap] { bands.reverse() }
-        guard let reading = HoverReading(bands: bands, threshold: threshold) ?? HoverReading(bands: Array(bands.reversed()), threshold: threshold) else {
-            return nil
-        }
         // A single wide outlier often consists of two bands merged by glare.
         // Two wider end bands are common on real resistors and are fine.
         let outlier = Double(widths[widths.count - 1] - widths[widths.count - 2]) / median
@@ -264,6 +257,33 @@ enum HoverDetector {
         while end < stop && probe.samples[end].difference(body) < contrast * 1.25 { end += 1 }
         let length = Double(end - probe.cursorIndex)
         guard length <= Double(radius) else { return nil }
+        // Only inspect the surfaces of geometrically verified hits. Keep
+        // the original ray, bounds, confidence gate and reading order.
+        if bands.contains(where: { [.yellow, .gold, .white, .silver, .gray].contains($0.color) }) {
+            let lo = stripes[0].range.lowerBound
+            let hi = stripes[stripes.count - 1].range.upperBound - 1
+            func at(_ i: Int) -> CGPoint {
+                CGPoint(x: probe.start.x + Double(i) * probe.dx, y: probe.start.y + Double(i) * probe.dy)
+            }
+            if let surface = BandSurface(pixels: probe.pixels, start: at(lo), end: at(hi),
+                                         hoverRadius: (halfWidths.min() ?? 0) * 0.84) {
+                let scale = Double(hi - lo)
+                for i in bands.indices {
+                    let stripe = stripes[i].range
+                    let lower = Double(stripe.lowerBound - lo) / scale
+                    let upper = Double(stripe.upperBound - 1 - lo) / scale
+                    bands[i].fraction = lower...upper
+                }
+                bands = surface.refine(bands, lockGeometry: true)
+            }
+        }
+        // If both directions decode, prefer the wider gap before the tolerance band.
+        let toleranceGap = stripes.count == 4 ? 2 : 3
+        let otherGap = spacing.count - 1 - toleranceGap
+        if spacing[otherGap] > spacing[toleranceGap] { bands.reverse() }
+        guard let reading = HoverReading(bands: bands, threshold: threshold) ?? HoverReading(bands: Array(bands.reversed()), threshold: threshold) else {
+            return nil
+        }
         let rank = reading.confidence + 10 * Double(stripes.count) - 5 * outlier - 45 * error
         return RadarMatch(result: reading, angle: angle, length: length,
                           halfWidth: max(width + 2, span * 0.14), rank: rank)

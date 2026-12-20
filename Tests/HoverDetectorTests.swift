@@ -200,6 +200,7 @@ struct HoverDetectorTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
         _ = NSApplication.shared
+        SpecularTests.run(settings: settings)
         ManualTests.run(settings: settings, sixBand: fixture(six), repeated: fixture(five),
                         ambiguous: fixture([.brown, .black, .red, .brown]))
         let panel = SettingsView(settings: settings, registerShortcut: { _, _ in nil },
