@@ -133,7 +133,7 @@ final class AppSettings: ObservableObject {
         self.preferredBandCount = [0, 4, 5, 6].contains(preferred) ? preferred : 0
         self.highContrastEdges = defaults.object(forKey: Key.highContrast) as? Bool ?? true
         self.defaultZoom = min(4, max(1, defaults.object(forKey: Key.defaultZoom) as? Double ?? 1.0))
-        self.showDetections = defaults.bool(forKey: Key.detections)
+        self.showDetections = defaults.object(forKey: Key.detections) as? Bool ?? true
         self.showScanLine = defaults.object(forKey: Key.scanLine) as? Bool ?? false
         self.sharpPixels = defaults.object(forKey: Key.sharpPixels) as? Bool ?? false
         self.automaticallySpeak = defaults.object(forKey: Key.autoSpeak) as? Bool ?? false

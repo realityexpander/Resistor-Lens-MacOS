@@ -200,9 +200,12 @@ struct HoverDetectorTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
         _ = NSApplication.shared
-        precondition(!settings.showDetections)
+        precondition(settings.showDetections)
+        settings.showDetections = false
+        precondition(!AppSettings(defaults: defaults).showDetections)
         settings.showDetections = true
         precondition(AppSettings(defaults: defaults).showDetections)
+        print("PASS Show Detections defaults on and remembers both off and on")
         ManualRegionTests.run(settings: settings)
         SpecularTests.run(settings: settings)
         ManualTests.run(settings: settings, sixBand: fixture(six), repeated: fixture(five),

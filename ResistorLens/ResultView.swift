@@ -65,8 +65,59 @@ struct BandEntry {
         region = estimate?.region
     }
 
+    // The detector's sample already contains the measured interior pixels.
+    // Re-rank that measurement against the legal pigments for this position.
+    // Only the direction-specific copy is modified, never the captured entry.
+    private(set) var adjustmentDistance: Double?
+
+    func fitted(for role: BandRole) -> BandEntry {
+        guard !manuallyEdited, let sample, color != .unknown, color != .none else { return self }
+        let allowed = role.allowedColors
+        if allowed.contains(color) && !(role == .digit(1) && color == .black) { return self }
+        var best = Double.infinity
+        var fitted = self
+        for option in allowed where option != .unknown && option != .none {
+            if role == .digit(1) && option == .black { continue }
+            let distance = ColorBandDetector.distance(sample, to: option)
+            if distance < best {
+                best = distance
+                fitted.color = option
+                fitted.adjustmentDistance = distance
+            }
+        }
+        return fitted
+    }
+
+    var confidenceLabel: String {
+        if manuallyEdited { return "Manual override" }
+        guard let confidencePercent else { return "Not detected" }
+        return adjustmentDistance == nil ? "Confidence \(confidencePercent)%" : "Original match \(confidencePercent)%"
+    }
+
+    func needsReview(_ threshold: Int) -> Bool {
+        !manuallyEdited && (adjustmentDistance != nil || (confidencePercent ?? 0) < threshold)
+    }
+
     func sampledReading(role: BandRole) -> ColorReading? {
         sample.map { ColorReading($0, color: detectedColor, role: role) }
+    }
+}
+
+/// Evaluate each direction independently. A gold tolerance stripe in one
+/// interpretation may be a digit in the other.
+struct ManualReading {
+    let bands: [BandEntry]
+    let reading: ResistorReading?
+    let adjustments: [Double]
+
+    init(_ entries: ArraySlice<BandEntry>, direction: ReadingDirection) {
+        let count = entries.count
+        bands = (0..<count).map { position in
+            let index = direction.index(position, count: count)
+            return entries[entries.startIndex + index].fitted(for: .at(position, total: count))
+        }
+        reading = ResistorDecoder.decode(bands.map(\.color))
+        adjustments = bands.compactMap(\.adjustmentDistance)
     }
 }
 
@@ -328,12 +379,16 @@ final class ResultState: ObservableObject {
         Array(entries.prefix(bandCount).map(\.color))
     }
 
+    func interpretation(_ direction: ReadingDirection) -> ManualReading {
+        ManualReading(entries.prefix(bandCount), direction: direction)
+    }
+
     func colors(in direction: ReadingDirection) -> [BandColor] {
-        direction == .forward ? currentColors : Array(currentColors.reversed())
+        interpretation(direction).bands.map(\.color)
     }
 
     func reading(in direction: ReadingDirection) -> ResistorReading? {
-        ResistorDecoder.decode(colors(in: direction))
+        interpretation(direction).reading
     }
 
     func selectDirection(_ direction: ReadingDirection) {
@@ -346,13 +401,19 @@ final class ResultState: ObservableObject {
         // A partial entry can temporarily make only the opposite code legal.
         // Keep the physical order fixed until the menu sequence finishes.
         if let menu = bandMenu { return menu.direction }
-        let forward = reading(in: .forward) != nil
-        let backward = reading(in: .backward) != nil
-        if forward != backward { return forward ? .forward : .backward }
+        let forward = interpretation(.forward)
+        let backward = interpretation(.backward)
+        if (forward.reading == nil) != (backward.reading == nil) {
+            return forward.reading != nil ? .forward : .backward
+        }
         if let chosenDirection { return chosenDirection }
-        // For two legal codes, a wider gap before the tolerance stripe
-        // is a useful tie-breaker. Ignore small differences in edge placement.
-        if forward {
+        if forward.reading != nil {
+            // Prefer intact readings, then fewer changes, then a closer
+            // color match. Preserve the original gap tie-breaker.
+            let a = forward.adjustments, b = backward.adjustments
+            if a.count != b.count { return a.count < b.count ? .forward : .backward }
+            let delta = a.reduce(0, +) - b.reduce(0, +)
+            if abs(delta) > 0.001 { return delta < 0 ? .forward : .backward }
             func gap(_ direction: ReadingDirection) -> Double {
                 let tolerance = bandCount == 4 ? 3 : 4
                 let a = direction.index(tolerance - 1, count: bandCount)
@@ -394,9 +455,7 @@ final class ResultState: ObservableObject {
     /// Review counts never convert heuristic confidence into a probability.
     /// Unrecognized bands and manually corrected bands are separate states.
     func bandsNeedingReview(threshold: Int) -> Int {
-        entries.prefix(bandCount).filter { entry in
-            !entry.manuallyEdited && (entry.confidencePercent ?? 0) < threshold
-        }.count
+        interpretation(activeDirection).bands.filter { $0.needsReview(threshold) }.count
     }
 
     func warningAssessment(averageThreshold: Int, criticalThreshold: Int) -> ConfidenceWarningAssessment {
@@ -417,14 +476,6 @@ final class ResultState: ObservableObject {
         entries[index].color = newColor
         // A manual selection is not assigned artificial 100% confidence.
         entries[index].manuallyEdited = true
-    }
-
-    func confidenceLabel(for index: Int) -> String {
-        guard entries.indices.contains(index) else { return "Not detected" }
-        let entry = entries[index]
-        if entry.manuallyEdited { return "Manual override" }
-        if let confidence = entry.confidencePercent { return "Confidence \(confidence)%" }
-        return "Not detected"
     }
 
     func reverse() {
@@ -530,7 +581,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v21 – Screen-image estimate")
+                    Text("v22 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -637,24 +688,26 @@ struct ResultView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    ForEach(0..<state.bandCount, id: \.self) { position in
-                        let index = state.activeDirection.index(position, count: state.bandCount)
-                        let role = BandRole.at(position, total: state.bandCount)
-                        let color = state.entries[index].color
+                    let direction = state.activeDirection
+                    let displayed = state.interpretation(direction).bands
+                    ForEach(displayed.indices, id: \.self) { position in
+                        let index = direction.index(position, count: displayed.count)
+                        let role = BandRole.at(position, total: displayed.count)
+                        let entry = displayed[position]
+                        let color = entry.color
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 12) {
-                                BandSwatches(entry: state.entries[index], role: role, session: state.inspection)
+                                BandSwatches(entry: entry, role: role, session: state.inspection)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text("Band \(position + 1) · \(role.title)")
                                         .font(.subheadline.weight(.medium))
-                                    Text(state.confidenceLabel(for: index))
+                                    Text(entry.confidenceLabel)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
-                                    if !state.entries[index].manuallyEdited,
-                                       let confidence = state.entries[index].confidencePercent,
-                                       confidence < settings.warningThreshold {
-                                        Label("Review color", systemImage: "exclamationmark.triangle")
+                                    if entry.needsReview(settings.warningThreshold) {
+                                        Label(entry.adjustmentDistance == nil ? "Review color" : "Auto-adjusted · review",
+                                              systemImage: "exclamationmark.triangle")
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(.orange)
                                     }
@@ -674,7 +727,7 @@ struct ResultView: View {
                                         }
                                         .frame(width: 180)
                                     }
-                                    .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
+                                    .accessibilityLabel("Band \(position + 1), \(role.title), \(entry.confidenceLabel)")
                                     .accessibilityValue(role.menuLabel(for: color))
                                     .accessibilityHint("Command \(position + 1) opens the color menu")
                                     .anchorPreference(key: BandMenuAnchors.self, value: .bounds) {
@@ -735,13 +788,15 @@ private struct DirectionReading: View {
     }
 
     var body: some View {
-        let reading = state.reading(in: direction)
+        let fit = state.interpretation(direction)
+        let reading = fit.reading
         let selected = reading != nil && direction == state.activeDirection
         let incomplete = state.currentColors.contains(.unknown)
         let value = reading?.formattedResistance ?? (incomplete ? "Review band colors" : "Invalid order")
         let detail = reading.map { result in
             result.formattedTolerance + " tolerance" +
-                (result.ppmPerKelvin.map { " • \($0) ppm/K" } ?? "")
+                (result.ppmPerKelvin.map { " • \($0) ppm/K" } ?? "") +
+                (fit.adjustments.isEmpty ? "" : " • Auto-adjusted")
         } ?? state.issue(in: direction)
         Button {
             state.selectDirection(direction)

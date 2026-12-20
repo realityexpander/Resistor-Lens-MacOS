@@ -47,6 +47,44 @@ enum ManualTests {
         }
         defer { precondition(failures == 0, "Manual capture regression") }
 
+        // Approximate RGB from the v21 "Gold, Red, Red, Gold" sampled swatches.
+        // Both orders need a new leading digit. Brown is closer than Gray.
+        let samples = [
+            BandEstimate(color: .gold, confidencePercent: 65, sample: RGB(r: 123, g: 124, b: 60)),
+            BandEstimate(color: .red, confidencePercent: 58, sample: RGB(r: 118, g: 56, b: 47)),
+            BandEstimate(color: .red, confidencePercent: 85, sample: RGB(r: 195, g: 16, b: 38)),
+            BandEstimate(color: .gold, confidencePercent: 48, sample: RGB(r: 118, g: 78, b: 55))
+        ]
+        let adjusted = ResultState(detection: DetectionResult(bands: samples, note: ""), speechSettings: settings)
+        check(adjusted.activeDirection == .backward && adjusted.reading?.ohms == 1_200)
+        check(adjusted.reading?.tolerancePercent == 5 && adjusted.reading(in: .forward)?.ohms == 8_200)
+        check(adjusted.displayColors == [.brown, .red, .red, .gold])
+        check(adjusted.currentColors == [.gold, .red, .red, .gold])
+        let first = adjusted.interpretation(.backward).bands[0]
+        check(first.sample == samples[3].sample && first.detectedColor == .gold)
+        check(first.adjustmentDistance != nil && first.confidencePercent == 48)
+        check(adjusted.bandsNeedingReview(threshold: 1) == 1 && adjusted.manuallyCorrectedBands == 0)
+        adjusted.selectDirection(.forward)
+        check(adjusted.displayColors == [.gray, .red, .red, .gold])
+        adjusted.openBandMenu(1)
+        check(adjusted.bandMenu?.current == .gray)
+        adjusted.chooseBandColor(.green)
+        check(adjusted.reading?.ohms == 5_200 && adjusted.interpretation(.forward).adjustments.isEmpty)
+        check(adjusted.entries[0].sample == samples[0].sample && adjusted.manuallyCorrectedBands == 1)
+        let black = BandEntry(BandEstimate(color: .black, confidencePercent: 93, sample: RGB(r: 20, g: 18, b: 19)))
+        check((black.fitted(for: .digit(1)).color.digit ?? 0) > 0)
+        check(black.fitted(for: .digit(2)).color == .black)
+        let orange = BandEntry(BandEstimate(color: .orange, confidencePercent: 88, sample: RGB(r: 218, g: 88, b: 6)))
+        let tolerance = orange.fitted(for: .tolerance)
+        check(tolerance.color.tolerance != nil && tolerance.color != .none && tolerance.needsReview(75))
+        let silver = BandEntry(BandEstimate(color: .silver, confidencePercent: 90, sample: RGB(r: 144, g: 141, b: 146)))
+        check(silver.fitted(for: .multiplier).color == .silver)
+        check(silver.fitted(for: .digit(3)).color.digit != nil)
+        check(BandEntry(samples[0]).fitted(for: .temperature).color.ppmPerKelvin != nil)
+        check(BandEntry(nil).fitted(for: .digit(1)).color == .unknown)
+        check(BandEntry(BandEstimate(color: .gold, confidencePercent: 50)).fitted(for: .digit(1)).color == .gold)
+        if failures == 0 { print("PASS manual position matching, dual Gold sample (1200/8200 ohms), original samples and overrides") }
+
         let report = reportedCapture()
         let expected: [BandColor] = [.gold, .red, .black, .red]
         for y in [163, 181, 202, 220, 235, 266] {
@@ -60,7 +98,9 @@ enum ManualTests {
                 let model = ResultState(detection: result, crop: report, speechSettings: settings)
                 check(model.reading?.ohms == 2_000 && model.reading?.tolerancePercent == 5, detail)
                 check(model.activeDirection == (path == line ? .backward : .forward), detail)
-                check(model.issue(in: path == line ? .forward : .backward) == "Gold cannot be the first digit")
+                let other = model.interpretation(path == line ? .forward : .backward)
+                check(other.reading != nil && other.adjustments.count == 1, detail)
+                check(other.bands[0].color.digit != nil && other.bands[0].detectedColor == .gold, detail)
             }
         }
         // A requested count is a constraint, not permission to invent colors.

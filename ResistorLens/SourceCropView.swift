@@ -80,32 +80,27 @@ struct SourceCropView: View {
             }
             .font(.caption)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     endpointButtons
-                    displayOptions
+                    detectionStatus
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     endpointButtons
-                    displayOptions
+                    detectionStatus
                 }
             }
-            .toggleStyle(.checkbox)
             .controlSize(.small)
             .font(.caption)
-            if settings.showDetections {
-                let visible = state.entries.prefix(state.bandCount)
-                let measured = visible.filter { $0.region != nil }.count
-                let fallback = visible.filter { $0.region == nil && $0.fraction != nil }.count
-                Text(detectionSummary(measured, fallback))
-                    .font(.caption.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            displayOptions
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption)
             if tooShort {
                 Label("Draw a longer line. The previous reading is still shown.", systemImage: "info.circle")
                     .font(.caption.bold())
             } else {
-                Text("Drag 1 or 2 or draw a line for live readings. Press F to flip the endpoints. Hold Option to inspect a color. Option-drag to pan. Double-click to fit.")
+                Text("Drag 1 or 2 or draw a line for live readings. Hold Option to inspect a color. Option-drag to pan. Double-click to fit.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -113,9 +108,20 @@ struct SourceCropView: View {
         }
     }
 
+    @ViewBuilder private var detectionStatus: some View {
+        if settings.showDetections {
+            let visible = state.entries.prefix(state.bandCount)
+            let measured = visible.filter { $0.region != nil }.count
+            let fallback = visible.filter { $0.region == nil && $0.fraction != nil }.count
+            Text(detectionSummary(measured, fallback))
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var endpointButtons: some View {
         HStack(spacing: 8) {
-            Button("Flip 1 and 2") {
+            Button("Flip 1 and 2 - F") {
                 state.reverse()
                 tooShort = false
             }
@@ -142,8 +148,8 @@ struct SourceCropView: View {
     private func detectionSummary(_ measured: Int, _ fallback: Int) -> String {
         if measured + fallback == 0 { return "No bands located. Adjust endpoints 1 and 2." }
         var parts: [String] = []
-        if measured > 0 { parts.append("Solid · \(measured) measured in 2D") }
-        if fallback > 0 { parts.append("Dashed · \(fallback) from scan line") }
+        if measured > 0 { parts.append("Solid • \(measured) measured in 2D") }
+        if fallback > 0 { parts.append("Dashed • \(fallback) from scan line") }
         return parts.joined(separator: "    ")
     }
 
