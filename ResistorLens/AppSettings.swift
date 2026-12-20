@@ -9,6 +9,7 @@ final class AppSettings: ObservableObject {
         static let shortcutCode = "activationShortcut.keyCode"
         static let shortcutModifiers = "activationShortcut.modifiers"
         static let highContrast = "highContrastBandEdges"
+        static let autoAdvance = "autoAdvanceBandMenu"
         static let preferredBandCount = "preferredBandCount"
         static let defaultZoom = "defaultCropZoom"
         static let scanLine = "defaultShowScanLine"
@@ -38,6 +39,9 @@ final class AppSettings: ObservableObject {
     @Published private(set) var hoverShortcut: ShortcutSpec
     @Published var hoverShortcutAvailable = true
     @Published var shortcutAvailable = true
+    @Published var autoAdvanceBands: Bool {
+        didSet { defaults.set(autoAdvanceBands, forKey: Key.autoAdvance) }
+    }
     @Published var preferredBandCount: Int {
         didSet { defaults.set(preferredBandCount, forKey: Key.preferredBandCount) }
     }
@@ -120,6 +124,7 @@ final class AppSettings: ObservableObject {
         let storedHover = ShortcutSpec(keyCode: UInt32(clamping: hoverCode ?? -1),
                                        modifierBits: UInt8(clamping: hoverBits ?? -1))
         self.hoverShortcut = ShortcutSpec.resolvedHover(saved: storedHover, read: manual)
+        self.autoAdvanceBands = defaults.bool(forKey: Key.autoAdvance)
         let preferred = defaults.object(forKey: Key.preferredBandCount) as? Int ?? 0
         self.preferredBandCount = [0, 4, 5, 6].contains(preferred) ? preferred : 0
         self.highContrastEdges = defaults.object(forKey: Key.highContrast) as? Bool ?? true

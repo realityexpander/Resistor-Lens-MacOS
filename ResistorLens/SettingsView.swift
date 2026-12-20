@@ -191,6 +191,7 @@ struct SettingsView: View {
                         Text("5 bands").tag(5)
                         Text("6 bands").tag(6)
                     }
+                    Toggle("Auto-advance to the next band after choosing a color", isOn: $settings.autoAdvanceBands)
                     Toggle("High-contrast black/white band edges", isOn: $settings.highContrastEdges)
                     Toggle("Show line between endpoints by default", isOn: $settings.showScanLine)
                     Toggle("Sharp pixels by default", isOn: $settings.sharpPixels)

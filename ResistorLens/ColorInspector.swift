@@ -101,8 +101,12 @@ final class InspectionSession {
         panel = nil
     }
 
+    var menuOpen = false {
+        didSet { if menuOpen { setInspecting(false) } }
+    }
+
     private func setInspecting(_ down: Bool) {
-        guard down else {
+        guard down && !menuOpen else {
             timer?.invalidate()
             timer = nil
             hide()

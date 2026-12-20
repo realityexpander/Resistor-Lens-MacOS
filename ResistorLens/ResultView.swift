@@ -79,6 +79,36 @@ enum ReadingDirection {
     }
 }
 
+extension BandColor {
+    var menuKey: String {
+        switch self {
+        case .unknown: return "U"
+        case .gold: return "G"
+        case .silver: return "S"
+        case .none: return "N"
+        default: return digit.map(String.init) ?? ""
+        }
+    }
+}
+
+struct BandMenu {
+    let number: Int
+    let direction: ReadingDirection
+    let role: BandRole
+    let current: BandColor
+    let choices: [BandColor]
+    var highlight: Int
+
+    init(number: Int, direction: ReadingDirection, colors: [BandColor]) {
+        self.number = number
+        self.direction = direction
+        role = BandRole.at(number - 1, total: colors.count)
+        current = colors[number - 1]
+        choices = role.allowedColors
+        highlight = choices.firstIndex(of: current) ?? 0
+    }
+}
+
 enum BandShortcut: Equatable {
     case count(Int)
     case menu(Int) // One-based position in the displayed reading.
@@ -104,16 +134,70 @@ final class ResultState: ObservableObject {
     private let initialCount: Int
     let inspection = InspectionSession()
     let menuRequests = PassthroughSubject<Int, Never>()
-    let bandMenus = NSMapTable<NSNumber, NSPopUpButton>.strongToWeakObjects()
+    @Published private(set) var bandMenu: BandMenu?
+
+    func openBandMenu(_ number: Int) {
+        guard (1...bandCount).contains(number) else { return }
+        inspection.menuOpen = true
+        bandMenu = BandMenu(number: number, direction: activeDirection, colors: displayColors)
+        menuRequests.send(number)
+    }
+
+    func dismissBandMenu() {
+        guard bandMenu != nil else { return }
+        bandMenu = nil
+        inspection.menuOpen = false
+    }
+
+    func highlightChoice(_ index: Int) {
+        guard let menu = bandMenu, menu.choices.indices.contains(index), menu.highlight != index else { return }
+        bandMenu?.highlight = index
+    }
+
+    func chooseBandColor(_ color: BandColor) {
+        guard let menu = bandMenu, menu.choices.contains(color) else { return }
+        setColor(color, at: menu.direction.index(menu.number - 1, count: bandCount))
+        if speechSettings.autoAdvanceBands && menu.number < bandCount {
+            openBandMenu(menu.number + 1)
+        } else {
+            dismissBandMenu()
+        }
+    }
 
     func handleBandShortcut(_ event: NSEvent) -> Bool {
-        guard let key = event.charactersIgnoringModifiers,
-              let action = BandShortcut.match(key, modifiers: event.modifierFlags, count: bandCount)
+        let key = event.charactersIgnoringModifiers ?? ""
+        if let menu = bandMenu {
+            // Consume unmapped character keys so they cannot reach the result
+            // window's A/4/5/6, Speak, Flip or Try Again commands.
+            let flags = event.modifierFlags.intersection([.command, .option, .control])
+            if !flags.isEmpty {
+                if case .menu(let number) = BandShortcut.match(key, modifiers: event.modifierFlags, count: bandCount) {
+                    if !event.isARepeat { openBandMenu(number) }
+                    return true
+                }
+                return false
+            }
+            switch event.keyCode {
+            case 126: highlightChoice(max(0, menu.highlight - 1))
+            case 125: highlightChoice(min(menu.choices.count - 1, menu.highlight + 1))
+            case 53: dismissBandMenu()
+            case 36, 76:
+                if !event.isARepeat { chooseBandColor(menu.choices[menu.highlight]) }
+            default:
+                if !event.isARepeat, let choice = menu.choices.first(where: { $0.menuKey == key.uppercased() }) {
+                    chooseBandColor(choice)
+                }
+            }
+            return true
+        }
+        // Holding S after choosing Silver must not trigger Speak on repeat.
+        if event.isARepeat && key.lowercased() == "s" { return true }
+        guard let action = BandShortcut.match(key, modifiers: event.modifierFlags, count: bandCount)
         else { return false }
         if !event.isARepeat {
             switch action {
             case .count(let choice): selectCount(choice)
-            case .menu(let number): menuRequests.send(number)
+            case .menu(let number): openBandMenu(number)
             }
         }
         return true
@@ -148,6 +232,7 @@ final class ResultState: ObservableObject {
 
     func selectCount(_ value: Int) {
         guard [0, 4, 5, 6].contains(value), selectedCount != value else { return }
+        dismissBandMenu()
         cancelPreview()
         speaker.stopSpeaking(at: .immediate)
         selectedCount = value
@@ -210,6 +295,7 @@ final class ResultState: ObservableObject {
     }
 
     func remeasure(_ line: ScanLine) {
+        dismissBandMenu()
         guard line.isLongEnough, line != original?.line else { cancelPreview(); return }
         stopPreview()
         applyScan(line)
@@ -253,6 +339,9 @@ final class ResultState: ObservableObject {
     }
 
     var activeDirection: ReadingDirection {
+        // A partial entry can temporarily make only the opposite code legal.
+        // Keep the physical order fixed until the menu sequence finishes.
+        if let menu = bandMenu { return menu.direction }
         let forward = reading(in: .forward) != nil
         let backward = reading(in: .backward) != nil
         if forward != backward { return forward ? .forward : .backward }
@@ -335,6 +424,7 @@ final class ResultState: ObservableObject {
     }
 
     func reverse() {
+        dismissBandMenu()
         cancelPreview()
         speaker.stopSpeaking(at: .immediate)
         scanLine = scanLine.reversed
@@ -379,19 +469,7 @@ struct ResultView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 results.onReceive(state.menuRequests) { number in
-                    let key = NSNumber(value: number)
-                    let target = state.bandMenus.object(forKey: key)
-                    if target.map({ $0.visibleRect.contains($0.bounds) }) != true {
-                        proxy.scrollTo(number, anchor: .center)
-                    }
-                    // Let SwiftUI place the row before AppKit anchors its native menu.
-                    DispatchQueue.main.async {
-                        guard number <= state.bandCount,
-                              let button = state.bandMenus.object(forKey: key),
-                              button.window?.isKeyWindow == true else { return }
-                        button.scrollToVisible(button.bounds)
-                        button.performClick(nil)
-                    }
+                    proxy.scrollTo(number)
                 }
             }
             Divider()
@@ -400,7 +478,18 @@ struct ResultView: View {
                 .padding(.vertical, 12)
         }
         .frame(minWidth: 710, minHeight: 620)
-        .onExitCommand { NSApp.keyWindow?.close() }
+        .overlayPreferenceValue(BandMenuAnchors.self) { anchors in
+            if let menu = state.bandMenu {
+                GeometryReader { geometry in
+                    let anchor = anchors[menu.number].map { geometry[$0] }
+                    BandMenuOverlay(state: state, menu: menu, anchor: anchor, size: geometry.size)
+                }
+            }
+        }
+        .onExitCommand {
+            if state.bandMenu != nil { state.dismissBandMenu() }
+            else { NSApp.keyWindow?.close() }
+        }
     }
 
     private var actions: some View {
@@ -437,7 +526,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v18 – Screen-image estimate")
+                    Text("v19 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -570,9 +659,23 @@ struct ResultView: View {
                                 Spacer(minLength: 6)
 
                                 HStack(spacing: 6) {
-                                    BandColorPopup(state: state, number: position + 1, index: index,
-                                                   role: role, color: color)
-                                        .frame(width: 200, height: 24)
+                                    Button {
+                                        state.openBandMenu(position + 1)
+                                    } label: {
+                                        HStack {
+                                            Text(role.menuLabel(for: color)).lineLimit(1)
+                                            Spacer(minLength: 2)
+                                            Image(systemName: "chevron.up.chevron.down")
+                                                .font(.caption.bold())
+                                        }
+                                        .frame(width: 180)
+                                    }
+                                    .accessibilityLabel("Band \(position + 1), \(role.title), \(state.confidenceLabel(for: index))")
+                                    .accessibilityValue(role.menuLabel(for: color))
+                                    .accessibilityHint("Command \(position + 1) opens the color menu")
+                                    .anchorPreference(key: BandMenuAnchors.self, value: .bounds) {
+                                        [position + 1: $0]
+                                    }
                                     Text("⌘\(position + 1)")
                                         .font(.callout.weight(.medium).monospacedDigit())
                                         .foregroundStyle(.secondary)
@@ -734,59 +837,79 @@ private struct BandChoices: View {
     }
 }
 
-/// Mouse and keyboard activate the same menu. The number follows the displayed
-/// order while index maps a selection back to its original captured band.
-struct BandColorPopup: NSViewRepresentable {
-    let state: ResultState
-    let number: Int
-    let index: Int
-    let role: BandRole
-    let color: BandColor
-
-    @MainActor final class Coordinator: NSObject {
-        var popup: BandColorPopup
-        init(_ popup: BandColorPopup) { self.popup = popup }
-
-        @objc func choose(_ sender: NSPopUpButton) {
-            guard let name = sender.selectedItem?.representedObject as? String,
-                  let selected = BandColor(rawValue: name),
-                  popup.role.allowedColors.contains(selected) else { return }
-            popup.state.setColor(selected, at: popup.index)
-        }
+private struct BandMenuAnchors: PreferenceKey {
+    static let defaultValue: [Int: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, new in new }
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+/// A window-local popup allows single-key choices without assigning global
+/// key equivalents or relying on native menu type-ahead.
+private struct BandMenuOverlay: View {
+    @ObservedObject var state: ResultState
+    let menu: BandMenu
+    let anchor: CGRect?
+    let size: CGSize
 
-    func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
-        button.target = context.coordinator
-        button.action = #selector(Coordinator.choose(_:))
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return button
-    }
+    private let width: CGFloat = 266
+    private let row: CGFloat = 25
+    private let header: CGFloat = 28
 
-    func updateNSView(_ button: NSPopUpButton, context: Context) {
-        context.coordinator.popup = self
-        configure(button)
-    }
-
-    func configure(_ button: NSPopUpButton) {
-        let allowed = role.allowedColors
-        var choices = allowed
-        if !allowed.contains(color) { choices.append(color) }
-        let titles = choices.map {
-            allowed.contains($0) ? role.menuLabel(for: $0) : "\($0.rawValue) — invalid for this position"
-        }
-        if button.itemTitles != titles {
-            button.removeAllItems()
-            for (option, title) in zip(choices, titles) {
-                button.addItem(withTitle: title)
-                button.lastItem?.representedObject = option.rawValue
+    var body: some View {
+        let height = row * CGFloat(menu.choices.count) + header + 10
+        let focus = CGFloat(menu.choices.firstIndex(of: menu.current) ?? 0) + 0.5
+        let x = (anchor?.maxX ?? size.width - 52) - width
+        let y = (anchor?.midY ?? size.height / 2) - 5 - header - focus * row
+        ZStack(alignment: .topLeading) {
+            Color.clear.contentShape(Rectangle()).onTapGesture { state.dismissBandMenu() }
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Band \(menu.number) · \(menu.role.title)").bold()
+                    Spacer()
+                    Text("Esc").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .frame(height: header)
+                ForEach(menu.choices.indices, id: \.self) { index in
+                    let color = menu.choices[index]
+                    let active = menu.highlight == index
+                    Button {
+                        state.chooseBandColor(color)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "checkmark").font(.caption.bold())
+                                .opacity(color == menu.current ? 1 : 0)
+                                .frame(width: 12)
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(color == .unknown || color == .none ? AnyShapeStyle(Color.clear) : color.standardFill)
+                                .frame(width: 18, height: 16)
+                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(.primary.opacity(0.45)))
+                            Text(menu.role.menuLabel(for: color)).lineLimit(1)
+                            Spacer(minLength: 3)
+                            Text(color.menuKey).font(.system(.body, design: .monospaced).bold())
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: row)
+                        .foregroundStyle(active ? Color.white : Color.primary)
+                        .background(active ? Color(red: 0.04, green: 0.28, blue: 0.70) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(menu.role.menuLabel(for: color)), key \(color.menuKey)")
+                    .accessibilityAddTraits(color == menu.current ? .isSelected : [])
+                    .onHover { inside in if inside { state.highlightChoice(index) } }
+                }
             }
+            .padding(5)
+            .frame(width: width, height: height)
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.25)))
+            .shadow(color: .black.opacity(0.28), radius: 9, y: 3)
+            .offset(x: max(8, min(x, size.width - width - 8)), y: max(8, min(y, size.height - height - 8)))
         }
-        if let selected = choices.firstIndex(of: color) { button.selectItem(at: selected) }
-        button.setAccessibilityLabel("Band \(number), \(role.title), \(state.confidenceLabel(for: index)), Command \(number)")
-        state.bandMenus.setObject(button, forKey: NSNumber(value: number))
     }
 }
 

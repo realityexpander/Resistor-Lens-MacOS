@@ -123,41 +123,75 @@ enum ManualTests {
         check(six.currentColors == HoverDetectorTests.six)
         if failures == 0 { print("PASS manual genuine 5/6, repeated digits, full-line refits and correction tracking") }
 
-        // AppKit controls in displayed order, including a reading from 2 to 1.
+        // Drive the same local key handler as the manual result panel.
+        func press(_ state: ResultState, _ text: String, _ modifiers: NSEvent.ModifierFlags = [],
+                   code: UInt16 = 0) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                       timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                       charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+            return state.handleBandShortcut(event)
+        }
+        check(!settings.autoAdvanceBands)
         let editing = make(ambiguous)
         editing.selectDirection(.backward)
-        let menu = BandColorPopup(state: editing, number: 2,
-                                  index: editing.activeDirection.index(1, count: 4),
-                                  role: .digit(2), color: editing.displayColors[1])
-        let button = NSPopUpButton(frame: .zero, pullsDown: false)
-        menu.configure(button)
-        check(button.titleOfSelectedItem == "Red = 2")
-        check(editing.bandMenus.object(forKey: 2) === button)
-        button.selectItem(withTitle: "Orange = 3")
-        menu.makeCoordinator().choose(button)
-        check(editing.entries[2].color == .orange && editing.reading?.ohms == 13)
+        let saved = editing.entries[2].sample
+        check(press(editing, "2", .command) && editing.bandMenu?.current == .red)
+        check(press(editing, "s") && press(editing, "a") && press(editing, "n"))
+        check(editing.bandMenu?.number == 2 && editing.manuallyCorrectedBands == 0)
+        check(press(editing, "3", .numericPad))
+        check(editing.bandMenu == nil && editing.entries[2].color == .orange && editing.reading?.ohms == 13)
+        check(editing.entries[2].sample == saved && editing.entries[2].manuallyEdited)
+        check(press(editing, "2", .command) && press(editing, "", code: 126))
+        check(press(editing, "", code: 36) && editing.entries[2].color == .red)
+        check(press(editing, "2", .command) && press(editing, "", code: 125))
+        check(press(editing, "", code: 53) && editing.bandMenu == nil && editing.entries[2].color == .red)
+        check(!press(editing, "", code: 53))
+        check(!press(editing, "s"))
+        check(press(editing, "2", .command) && press(editing, "u", .shift))
+        check(editing.entries[2].color == .unknown && editing.entries[2].sample == saved)
 
         var requested: [Int] = []
         let observer = six.menuRequests.sink { requested.append($0) }
         defer { observer.cancel() }
-        func key(_ text: String, _ modifiers: NSEvent.ModifierFlags = []) -> Bool {
-            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-                                        timestamp: 0, windowNumber: 0, context: nil, characters: text,
-                                        charactersIgnoringModifiers: text, isARepeat: false, keyCode: 0)!
-            return six.handleBandShortcut(event)
-        }
         for count in 4...6 {
-            check(key(String(count)) && six.selectedCount == count)
+            check(press(six, String(count)) && six.selectedCount == count)
             requested.removeAll()
             for number in 1...6 {
-                check(key(String(number), .command) == (number <= count))
+                check(press(six, String(number), .command) == (number <= count))
+                if number <= count {
+                    check(six.bandMenu?.role == BandRole.at(number - 1, total: count))
+                    check(press(six, "", code: 53))
+                }
             }
             check(requested == Array(1...count) && six.selectedCount == count)
         }
-        check(!key("1") && !key("4", .option) && !key("5", [.command, .shift]))
-        check(!key("a", .command) && !key("7", .command))
-        check(key("a") && six.selectedCount == 0 && six.bandCount == 6)
-        if failures == 0 { print("PASS band count hotkeys, visible Command-number menus and reverse-order popup edits") }
+        check(!press(six, "1") && !press(six, "4", .option) && !press(six, "5", [.command, .shift]))
+        check(!press(six, "a", .command) && !press(six, "7", .command))
+        check(press(six, "a") && six.selectedCount == 0 && six.bandCount == 6)
+        check(press(six, "6", .command) && press(six, "9") && six.bandMenu?.role == .temperature)
+        check(press(six, "5") && six.reading?.ppmPerKelvin == 20)
+        if failures == 0 { print("PASS count shortcuts, command menus, invalid keys, arrows, Esc, keypad and reverse-order edits") }
+
+        check(BandRole.digit(1).allowedColors.map(\.menuKey).joined() == "U0123456789")
+        check(BandRole.multiplier.allowedColors.map(\.menuKey).joined() == "U0123456789GS")
+        check(BandRole.tolerance.allowedColors.map(\.menuKey).joined() == "U125678GSN")
+        check(BandRole.temperature.allowedColors.map(\.menuKey).joined() == "U012345678")
+        let sequence = make(ambiguous)
+        settings.autoAdvanceBands = true
+        defer { settings.autoAdvanceBands = false }
+        check(press(sequence, "1", .command))
+        for (offset, key) in ["4","7","2","G"].enumerated() {
+            check(sequence.bandMenu?.number == offset + 1 && press(sequence, key))
+        }
+        check(sequence.bandMenu == nil && sequence.reading?.ohms == 4700)
+        check(sequence.reading?.tolerancePercent == 5 && sequence.selectedCount == 0)
+        check(sequence.manuallyCorrectedBands == 4 && !sequence.inspection.menuOpen)
+        check(press(sequence, "4", .command) && press(sequence, "s") && sequence.reading?.tolerancePercent == 10)
+        check(press(sequence, "4", .command) && press(sequence, "N") && sequence.reading?.tolerancePercent == 20)
+        check(press(sequence, "3", .command) && press(sequence, "S") && sequence.bandMenu?.number == 4)
+        check(press(sequence, "", code: 53) && sequence.bandMenu == nil)
+        check(abs((sequence.reading?.ohms ?? 0) - 0.47) < 0.0001)
+        if failures == 0 { print("PASS all popup key maps and auto-advance through 4.7 kΩ ±5%, silver and none") }
 
         // Render a known white frame under the actual manual capture overlay.
         let width = 900, height = 280
