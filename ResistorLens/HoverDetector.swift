@@ -66,7 +66,7 @@ enum HoverDetector {
         let axis: RadarAxis
         let start: CGPoint   // native pixels, at the outer edges of the ink
         let end: CGPoint
-        let quality: Double
+        var quality: Double
         var transverse = false
     }
 
@@ -99,6 +99,33 @@ enum HoverDetector {
             }
         }
 
+        // Reject partial chords before they can start the look-ahead
+        // timer. Use geometry only here, never a future decoded value.
+        // The middle of an arc of supported directions is more likely to
+        // pass through the full barrel than its brightest outer edge.
+        let profiles = proposals.filter { $0.transverse }
+        let direct = proposals.filter { !$0.transverse && $0.quality > -3.5 }
+        proposals = proposals.compactMap { original in
+            var p = original
+            let axis = p.axis
+            if direct.contains(where: { axis.overlaps($0.axis) && axis.distance < 0.83 * $0.axis.distance }) {
+                return nil
+            }
+            let nearby = profiles.filter { axis.overlaps($0.axis) }
+            guard nearby.count >= 3 else { return p }
+            let spans = nearby.map { $0.axis.distance }.sorted()
+            let median = spans[spans.count / 2]
+            if axis.distance < 0.81 * median { return nil }
+            let angles = nearby.map { q -> Double in
+                let a = q.axis.angle - axis.angle
+                return atan2(sin(a), cos(a))
+            }.sorted()
+            let deviation = abs(angles[angles.count / 2])
+            if p.transverse {
+                p.quality -= 66 * deviation + 20 * abs(1 - axis.distance / median)
+            }
+            return p
+        }
         // Do not run a full 2D fit on thousands of rays, or count the same
         // pixels multiple times when body estimates or jitter offsets coincide.
         var groups: [[Proposal]] = []
@@ -121,7 +148,9 @@ enum HoverDetector {
                 let step = atan2(2.5, seed.length)
                 for angle in [seed.angle - step, seed.angle + step] {
                     if Task.isCancelled { return [] }
-                    let nearby = probe(seed.offset, angle).filter { seed.overlaps($0.axis) }
+                    let nearby = probe(seed.offset, angle).filter {
+                        seed.overlaps($0.axis) && abs($0.axis.distance - seed.distance) < seed.distance * 0.16
+                    }
                     if let extra = nearby.max(by: { $0.quality < $1.quality }),
                        !group.contains(where: { $0.axis.sameLine(as: extra.axis) }) {
                         group.append(extra)
@@ -133,6 +162,11 @@ enum HoverDetector {
                 let detection = ColorBandDetector.detect(pixels: pixels, pixelStart: candidate.start,
                                                          pixelEnd: candidate.end)
                 let bands = detection.bands
+                #if MANUAL_REGIONS
+                let mean = bands.reduce(0) { $0 + $1.confidencePercent } / max(1, bands.count)
+                let bearing = Int((candidate.axis.angle * 180 / .pi).rounded())
+                print("Axis \(bearing)° \(Int(candidate.axis.distance)) \(candidate.transverse ? "profile" : "direct") \(bands.map(\.color.rawValue)) \(mean)% \(bands.filter { $0.region != nil }.count) regions")
+                #endif
                 guard let first = bands.first?.fraction, let last = bands.last?.fraction,
                       first.lowerBound < 0.14, last.upperBound > 0.86,
                       Set(bands.map(\.color)).count > 1,
@@ -278,8 +312,8 @@ enum HoverDetector {
                         (peaks[start + n] - indices[n - 1]) * 4 < widest * 7 { continue }
                     if n > 3 && n < 6 && widest * 2 > pitch * 3 &&
                         gaps[0] != widest && gaps[n - 2] != widest { continue }
-                    let lo = max(0, first - width / 2)
-                    let hi = last + width / 2
+                    let lo = max(0, first - width / 2 - 2)
+                    let hi = last + width / 2 + 2
                     guard hi < count else { continue }
                     var score = 0.0
                     for i in indices {
@@ -324,8 +358,10 @@ enum HoverDetector {
                 below = max(below, -y)
                 above = max(above, y)
             }
-            if (index == 0 || index == bands.count - 1) && min(below, above) < 0.084 * span &&
-                max(below, above) > 0.19 * span { return nil }
+            // A shifted start must come from a configured jitter probe.
+            // A steep angle must not silently translate the cursor sideways.
+            if index == 0 && abs(below - above) > 0.41 * (below + above) { return nil }
+            if index == bands.count - 1 && abs(below - above) > 0.63 * (below + above) { return nil }
             if min(below, above) >= 0.075 * span { widths.append((below + above) * 0.5) }
         }
         guard widths.count >= (bands.count + 1) / 2 else { return nil }

@@ -150,8 +150,8 @@ struct HoverDetectorTests {
         for level in 0...2 { expect(scan(horizontal, level), four, "horizontal level \(level)") }
         expect(scan(fixture(Array(four.reversed()))), four, "reversed")
         expect(scan(fixture(five, degrees: 90), at: CGPoint(x: 140, y: 28)), five, "vertical")
-        let angled = scan(fixture(six, degrees: 30), at: CGPoint(x: 43, y: 84))
-        expect(angled, six, "diagonal")
+        let diagonal = matches(fixture(six, degrees: 30), at: CGPoint(x: 43, y: 84))
+        expect(diagonal.first?.result, six, "diagonal \(diagonal.map { $0.axis })")
         if orientationFailures > 0 {
             for (pattern, angle) in [(four, 0.0), (five, 90.0), (six, 30.0)] {
                 let frame = fixture(pattern, degrees: angle)
@@ -232,7 +232,8 @@ struct HoverDetectorTests {
             checkScan(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
         }
         let displaced = CGPoint(x: 28, y: 155)
-        checkScan(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
+        let unassisted = matches(horizontal, at: displaced)
+        checkScan(unassisted.isEmpty, "Unassisted tip must miss this fixture \(unassisted.map { $0.axis })")
         let started = ProcessInfo.processInfo.systemUptime
         let corrected = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 250, threshold: 60, jitter: 15)

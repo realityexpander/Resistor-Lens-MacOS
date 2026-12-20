@@ -61,6 +61,8 @@ struct PhotoBenchmark {
             // the 300-point search. Disable random jitter for repeatability.
             let scale = max(1, ceil(hypot(dx, dy) / 245))
             let tip = CGPoint(x: a.x / scale, y: a.y / scale)
+            let mean = result.bands.reduce(0) { $0 + $1.confidencePercent } / max(1, result.bands.count)
+            print("Reference \(i+1) confidence \(mean)%")
             let radar = HoverDetector.matches(image: image, cursor: tip, sensitivity: 1,
                                               radius: 300, threshold: 60, pixelScale: scale)
             let wanted = ResistorDecoder.decode(expected) ?? ResistorDecoder.decode(Array(expected.reversed()))
