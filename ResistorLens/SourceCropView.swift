@@ -31,6 +31,14 @@ struct SourceCropView: View {
                         .interpolation(settings.sharpPixels ? .none : .high)
                         .frame(width: map.imageRect.width, height: map.imageRect.height)
                         .position(x: map.imageRect.midX, y: map.imageRect.midY)
+                    if settings.showDetections {
+                        BandDetectionOverlay(entries: Array(state.entries.prefix(state.bandCount)),
+                                             direction: state.activeDirection, line: state.scanLine,
+                                             map: map, handles: [a, b, tag(1, at: a, viewport: proxy.size),
+                                                                 tag(2, at: b, viewport: proxy.size)])
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     if settings.showScanLine {
                         Path { path in
                             path.move(to: a)
@@ -85,6 +93,14 @@ struct SourceCropView: View {
             .toggleStyle(.checkbox)
             .controlSize(.small)
             .font(.caption)
+            if settings.showDetections {
+                let visible = state.entries.prefix(state.bandCount)
+                let measured = visible.filter { $0.region != nil }.count
+                let fallback = visible.filter { $0.region == nil && $0.fraction != nil }.count
+                Text(detectionSummary(measured, fallback))
+                    .font(.caption.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if tooShort {
                 Label("Draw a longer line. The previous reading is still shown.", systemImage: "info.circle")
                     .font(.caption.bold())
@@ -116,9 +132,19 @@ struct SourceCropView: View {
 
     private var displayOptions: some View {
         HStack(spacing: 8) {
+            Toggle("Show Detections", isOn: $settings.showDetections)
+                .help("Solid outlines follow detected paint. Dotted inner lines mark the sampling area when zoomed in. Dashed boxes indicate a line estimate.")
             Toggle("Scan line", isOn: $settings.showScanLine)
             Toggle("Sharp pixels", isOn: $settings.sharpPixels)
         }
+    }
+
+    private func detectionSummary(_ measured: Int, _ fallback: Int) -> String {
+        if measured + fallback == 0 { return "No bands located. Adjust endpoints 1 and 2." }
+        var parts: [String] = []
+        if measured > 0 { parts.append("Solid · \(measured) measured in 2D") }
+        if fallback > 0 { parts.append("Dashed · \(fallback) from scan line") }
+        return parts.joined(separator: "    ")
     }
 
     private func fit() {
@@ -205,6 +231,81 @@ struct SourceCropView: View {
             }
             draft = nil
             dragMode = nil
+        }
+    }
+}
+
+/// Draw on a separate, non-interactive layer. Never modify the capture,
+/// sampling buffer, or drag hit targets. Keep strokes crisp at every zoom.
+struct BandDetectionOverlay: View {
+    let entries: [BandEntry]
+    let direction: ReadingDirection
+    let line: ScanLine
+    let map: MagnifierTransform
+    let handles: [CGPoint]
+
+    private func polygon(_ points: [CGPoint]) -> Path {
+        Path { path in
+            path.addLines(points.map { map.position($0) })
+            path.closeSubpath()
+        }
+    }
+
+    /// A dashed short box shows exactly the scan span if no contour was
+    /// resolved. Its display height is fixed, not a body height estimate.
+    private func marker(_ fraction: ClosedRange<Double>) -> Path {
+        let a = map.position(line.start), b = map.position(line.end)
+        let dx = b.x - a.x, dy = b.y - a.y
+        let scale = 6 / max(1, hypot(dx, dy))
+        func corner(_ t: Double, _ side: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + t * dx - side * scale * dy, y: a.y + t * dy + side * scale * dx)
+        }
+        return Path { path in
+            path.addLines([corner(fraction.lowerBound, -1), corner(fraction.upperBound, -1),
+                           corner(fraction.upperBound, 1), corner(fraction.lowerBound, 1)])
+            path.closeSubpath()
+        }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let viewport = CGRect(origin: .zero, size: size)
+            var reserved = handles.map { CGRect(x: $0.x - 11, y: $0.y - 11, width: 22, height: 22) }
+            for (i, entry) in entries.enumerated() {
+                guard let span = entry.fraction else { continue }
+                let path = entry.region.map { polygon($0.outline) } ?? marker(span)
+                let box = path.boundingRect
+                guard viewport.intersects(box) else { continue }
+                let dash: [CGFloat] = entry.region == nil ? [4, 3] : []
+                context.stroke(path, with: .color(.black.opacity(0.85)),
+                               style: StrokeStyle(lineWidth: 2.7, lineJoin: .round, dash: dash))
+                context.stroke(path, with: .color(.white),
+                               style: StrokeStyle(lineWidth: 1.2, lineJoin: .round, dash: dash))
+                if let region = entry.region, let a = region.outline.first, let b = region.outline.last {
+                    let l = map.position(a), r = map.position(b)
+                    if hypot(l.x - r.x, l.y - r.y) >= 20 {
+                        let core = polygon(region.core)
+                        context.stroke(core, with: .color(.black.opacity(0.8)),
+                                       style: StrokeStyle(lineWidth: 2, dash: [2, 3]))
+                        context.stroke(core, with: .color(.yellow),
+                                       style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    }
+                }
+
+                // Position numbers match the editor, including a 2 → 1 reading.
+                let number = direction.index(i, count: entries.count) + 1
+                for y in [box.minY - 18, box.maxY + 3] {
+                    let label = CGRect(x: box.midX - 11, y: y, width: 22, height: 15)
+                    guard viewport.contains(label), !reserved.contains(where: { $0.intersects(label) }) else { continue }
+                    let pill = Path(roundedRect: label, cornerRadius: 4)
+                    context.fill(pill, with: .color(Color(red: 0.02, green: 0.15, blue: 0.36)))
+                    context.stroke(pill, with: .color(.white), lineWidth: 1)
+                    let text = Text("B\(number)").font(.system(size: 10, weight: .bold)).foregroundColor(.white)
+                    context.draw(text, at: CGPoint(x: label.midX, y: label.midY))
+                    reserved.append(label.insetBy(dx: -2, dy: -1))
+                    break
+                }
+            }
         }
     }
 }

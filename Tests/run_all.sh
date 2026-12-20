@@ -23,17 +23,17 @@ swiftc ResistorLens/ResistorCode.swift Tests/CorpusFormat.swift Tests/Confidence
 
 if [ "$(uname -s)" = 'Darwin' ]; then
   echo '=== Hover Detect and magnifier resampling ==='
-  swiftc -O -target "$(uname -m)-apple-macosx14.0" -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift \
+  swiftc -O -target "$(uname -m)-apple-macosx14.0" -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift ResistorLens/ManualBandRegions.swift \
     ResistorLens/CropGeometry.swift ResistorLens/ResistorCrop.swift ResistorLens/HoverDetector.swift \
     ResistorLens/ShortcutSpec.swift ResistorLens/AppSettings.swift ResistorLens/ConfidenceWarning.swift \
     ResistorLens/ColorInformation.swift ResistorLens/ColorInspector.swift \
     ResistorLens/ResistorArtwork.swift ResistorLens/SourceCropView.swift ResistorLens/ResultView.swift \
     ResistorLens/HoverController.swift ResistorLens/ScreenCapture.swift ResistorLens/GlobalHotKey.swift \
     ResistorLens/SettingsView.swift ResistorLens/EscapeClosingPanel.swift ResistorLens/SelectionOverlay.swift \
-    Tests/ColorInspectionTests.swift Tests/ManualTests.swift Tests/SpecularTests.swift Tests/HoverDetectorTests.swift -o "$WORK/hover"
+    Tests/ColorInspectionTests.swift Tests/ManualTests.swift Tests/ManualRegionTests.swift Tests/SpecularTests.swift Tests/HoverDetectorTests.swift -o "$WORK/hover"
   "$WORK/hover"
   echo '=== Production ColorBandDetector on 50 synthetic RGB scan images ==='
-  swiftc -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift \
+  swiftc -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift ResistorLens/ManualBandRegions.swift \
     Tests/CorpusFormat.swift Tests/ConfidenceAudit.swift Tests/DetectorCorpusTests.swift \
     -o "$WORK/audit"
   "$WORK/audit" Fixtures/synthetic_scans_50.json "${PWD}/synthetic_detector_report.csv"

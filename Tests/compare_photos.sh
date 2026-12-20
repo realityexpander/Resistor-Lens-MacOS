@@ -43,13 +43,13 @@ for i in {1..12}; do
     echo "Skipped photo $i (unavailable or digest changed)"
   fi
 done
-baseline="c83d6c00b04d63c9d21afcb0a390257463e63436"
+baseline="9cfd988bfaf3a6e89b9fe9cb5922361669d39654"
 if git cat-file -e "$baseline^{commit}" 2>/dev/null; then
-  for name in ResistorCode ColorBandDetector; do
+  for name in ResistorCode ColorBandDetector BandSurface; do
     git show "$baseline:ResistorLens/$name.swift" > "$work/$name.swift"
   done
-  swiftc -O -framework AppKit "$work/ResistorCode.swift" "$work/ColorBandDetector.swift" Tests/PhotoBenchmark.swift -o "$work/old"
-  "$work/old" "$work" v15
+  swiftc -O -framework AppKit "$work/ResistorCode.swift" "$work/ColorBandDetector.swift" "$work/BandSurface.swift" Tests/PhotoBenchmark.swift -o "$work/old"
+  "$work/old" "$work" v20
 fi
-swiftc -O -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift Tests/PhotoBenchmark.swift -o "$work/new"
+swiftc -O -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift ResistorLens/ManualBandRegions.swift -D MANUAL_REGIONS Tests/PhotoBenchmark.swift -o "$work/new"
 "$work/new" "$work" current

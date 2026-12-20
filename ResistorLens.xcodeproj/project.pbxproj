@@ -78,6 +78,10 @@
 			isa = PBXBuildFile;
 			fileRef = 2895BC12F315DD10996A8367 /* BandSurface.swift */;
 		};
+		7F186821F5548C3456D9262E /* build ManualBandRegions.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 3DCD3A812B4BB7E1B978F329 /* ManualBandRegions.swift */;
+		};
 		B2F9B5707A03B088097B0E6C /* build ColorBandDetector.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 70737F08797D572CBECF2523 /* ColorBandDetector.swift */;
@@ -190,6 +194,12 @@
 			path = BandSurface.swift;
 			sourceTree = "<group>";
 		};
+		3DCD3A812B4BB7E1B978F329 /* file ManualBandRegions.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ManualBandRegions.swift;
+			sourceTree = "<group>";
+		};
 		70737F08797D572CBECF2523 /* file ColorBandDetector.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -278,6 +288,7 @@
 				2D1099F1304EE30C2AD48650 /* ScreenCapture.swift */,
 				F640BD8083BA2768ED0DA84A /* SelectionOverlay.swift */,
 				2895BC12F315DD10996A8367 /* BandSurface.swift */,
+				3DCD3A812B4BB7E1B978F329 /* ManualBandRegions.swift */,
 				70737F08797D572CBECF2523 /* ColorBandDetector.swift */,
 				41BE60ED147D047E922A9D11 /* ResistorCrop.swift */,
 				618A382A52C349E7A85B61F8 /* CropGeometry.swift */,
@@ -323,6 +334,7 @@
 				940B95425F1C3ADD0018B0A3 /* ScreenCapture.swift in Sources */,
 				1D2378CF93E9E60E1C1BE2A4 /* SelectionOverlay.swift in Sources */,
 				15B39DC27021DE14AD061295 /* BandSurface.swift in Sources */,
+				7F186821F5548C3456D9262E /* ManualBandRegions.swift in Sources */,
 				B2F9B5707A03B088097B0E6C /* ColorBandDetector.swift in Sources */,
 				5DA404F148CF398BAE475BE0 /* ResistorCrop.swift in Sources */,
 				59E00215078341A68E980B81 /* CropGeometry.swift in Sources */,

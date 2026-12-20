@@ -9,6 +9,7 @@ struct BandEstimate {
     var sample: RGB? = nil
     var fraction: ClosedRange<Double>? = nil
     var comparison: BandComparison? = nil
+    var region: BandRegion? = nil
 }
 
 struct DetectionResult {
@@ -180,7 +181,9 @@ enum ColorBandDetector {
         let forced = (4...6).contains(preferredCount)
         let initial = fit(candidates, count: forced ? preferredCount : 0)
         let surface = BandSurface(pixels: pixels, start: start, end: end)
-        let bands = surface?.refine(initial, preferredCount: preferredCount) ?? initial
+        let baseline = surface?.refine(initial, preferredCount: preferredCount) ?? initial
+        let regions = ManualBandRegions(pixels: pixels, start: start, end: end, bands: baseline)
+        let bands = regions?.refine(baseline) ?? baseline
         let n = bands.count
         let note: String
         if n < (forced ? preferredCount : 4) {

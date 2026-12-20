@@ -53,6 +53,7 @@ struct BandEntry {
     let sample: RGB?
     var fraction: ClosedRange<Double>?
     let comparison: BandComparison?
+    let region: BandRegion?
 
     init(_ estimate: BandEstimate?) {
         detectedColor = estimate?.color ?? .unknown
@@ -61,6 +62,7 @@ struct BandEntry {
         sample = estimate?.sample
         fraction = estimate?.fraction
         comparison = estimate?.comparison
+        region = estimate?.region
     }
 
     func sampledReading(role: BandRole) -> ColorReading? {
@@ -313,10 +315,12 @@ final class ResultState: ObservableObject {
     }
 
     func bandRole(at pixel: CGPoint, in direction: ReadingDirection = .forward) -> BandRole? {
-        guard let fraction = scanLine.fraction(at: pixel),
-              let index = entries.prefix(bandCount).firstIndex(where: {
-                  $0.fraction?.contains(fraction) == true
-              }) else { return nil }
+        let fraction = scanLine.fraction(at: pixel)
+        guard let index = entries.prefix(bandCount).firstIndex(where: { entry in
+            if let region = entry.region { return region.contains(pixel) }
+            guard let fraction else { return false }
+            return entry.fraction?.contains(fraction) == true
+        }) else { return nil }
         return BandRole.at(direction.index(index, count: bandCount), total: bandCount)
     }
 
@@ -526,7 +530,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v20 – Screen-image estimate")
+                    Text("v21 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {

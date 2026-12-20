@@ -28,6 +28,8 @@ struct PhotoBenchmark {
             (12,58,72,232,72, [.brown, .black, .black, .gold])
         ]
         var exact = 0, metal = 0, read = 0, reversed = 0
+        var shifted = 0, trials = 0, traced = 0, total = 0
+        var times: [Double] = []
         for (i, fixture) in cases.enumerated() {
             let (photo, x1, y1, x2, y2, expected) = fixture
             let file = folder.appendingPathComponent("\(photo).jpg")
@@ -38,7 +40,23 @@ struct PhotoBenchmark {
                 continue
             }
             let a = CGPoint(x: x1, y: y1), b = CGPoint(x: x2, y: y2)
+            let started = Date()
             let result = ColorBandDetector.detect(pixels: pixels, pixelStart: a, pixelEnd: b)
+            times.append(Date().timeIntervalSince(started) * 1000)
+            // Same fixed parallel offsets on both builds. No per-image tuning.
+            let dx = b.x - a.x, dy = b.y - a.y
+            for k: CGFloat in [-0.10, -0.05, 0.05, 0.10] {
+                let p = CGPoint(x: a.x - k * dy, y: a.y + k * dx)
+                let q = CGPoint(x: b.x - k * dy, y: b.y + k * dx)
+                let extra = ColorBandDetector.detect(pixels: pixels, pixelStart: p, pixelEnd: q)
+                if extra.bands.map(\.color) == expected { shifted += 1 }
+                trials += 1
+            }
+            #if MANUAL_REGIONS
+            traced += result.bands.filter { $0.region != nil }.count
+            total += result.bands.count
+            print("Regions \(i+1) samples: \(result.bands.map { $0.region?.sampleCount ?? 0 })")
+            #endif
             let colors = result.bands.map(\.color)
             let reverse = ColorBandDetector.detect(pixels: pixels, pixelStart: b, pixelEnd: a)
             if reverse.bands.map(\.color) == Array(expected.reversed()) { reversed += 1 }
@@ -49,6 +67,11 @@ struct PhotoBenchmark {
             let details = result.bands.map { "\($0.color.rawValue) \($0.sample?.hex ?? "-")" }
             print("Photo \(i+1) \(colors == expected ? "matched" : "review") \(details)")
         }
+        #if MANUAL_REGIONS
+        print("2D sample coverage \(traced)/\(total) detected bands")
+        #endif
+        let median = times.isEmpty ? 0 : times.sorted()[times.count / 2]
+        print("Offset comparison \(CommandLine.arguments[2]): \(shifted)/\(trials) exact. Median nominal scan \(median) ms")
         print("Photo comparison \(CommandLine.arguments[2]) (development set): \(read)/\(cases.count) loaded, full labels \(exact)/\(read), reversed \(reversed)/\(read), count + metal position \(metal)/\(read)")
     }
 }
