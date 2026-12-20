@@ -27,6 +27,83 @@ jobs:
         run: bash Tests/run_all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ResistorRadar-macOS-v16
+          name: staging-only-v16
+          retention-days: 1
           path: ResistorRadar-v16.zip
+          if-no-files-found: error
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    environment: macos-signing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-only-v16
+      - name: Unpack tested app
+        run: ditto -x -k ResistorRadar-v16.zip "$RUNNER_TEMP/products"
+      - name: Sign with Developer ID
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${BUILD_CERTIFICATE_BASE64:?}" "${P12_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          app="$RUNNER_TEMP/products/Resistor Radar.app"
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          cert="$RUNNER_TEMP/signing.p12"
+          trap 'rm -f "$cert"; security delete-keychain "$kc" || true' EXIT
+          pw=$(openssl rand -hex 32)
+          security create-keychain -p "$pw" "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security list-keychains -d user -s "$kc"
+          printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 -D > "$cert"
+          security import "$cert" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$cert"
+          unset BUILD_CERTIFICATE_BASE64 P12_PASSWORD
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
+          identity=$(security find-identity -v -p codesigning "$kc" | awk -v team="$APPLE_TEAM_ID" 'index($0,"Developer ID Application:") && index($0,"(" team ")") {print $2}')
+          [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "Expected one valid Developer ID Application identity matching APPLE_TEAM_ID"; exit 1; }
+          codesign --force --options runtime --timestamp --keychain "$kc" --sign "$identity" "$app"
+          codesign --verify --deep --strict "$app"
+          info=$(codesign -dvvv "$app" 2>&1)
+          grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$info"
+          grep -q 'runtime)' <<< "$info"
+          grep -q '^Timestamp=' <<< "$info"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/submit.zip"
+      - name: Submit to Apple and require acceptance
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          result="$RUNNER_TEMP/notary.json"
+          xcrun notarytool submit "$RUNNER_TEMP/submit.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$result"
+          status=$(plutil -extract status raw "$result")
+          echo "Apple notarization: $status"
+          test "$status" = Accepted
+      - name: Staple ticket and verify final ZIP with Gatekeeper
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/products/Resistor Radar.app"
+          for delay in 0 10 30 60; do
+            sleep "$delay"
+            xcrun stapler staple "$app" && break
+          done
+          xcrun stapler validate "$app"
+          zip=ResistorRadar-v16-signed.zip
+          ditto -c -k --keepParent "$app" "$zip"
+          ditto -x -k "$zip" "$RUNNER_TEMP/check"
+          copy="$RUNNER_TEMP/check/Resistor Radar.app"
+          xcrun stapler validate "$copy"
+          codesign --verify --deep --strict "$copy"
+          spctl --assess --type execute --verbose=2 "$copy"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ResistorRadar-macOS-v16-signed
+          path: ResistorRadar-v16-signed.zip
           if-no-files-found: error
