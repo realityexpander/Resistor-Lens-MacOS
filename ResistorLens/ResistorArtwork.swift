@@ -102,9 +102,10 @@ struct IllustrationLayout {
         self.size = size
         width = min(415, size.width * 0.77)
         height = min(108, width * 0.35)
-        let previousWidth = 1.20 * max(12, min(19, width / 19))
+        let baseWidth = max(12, min(19, width / 19))
         let pitch: CGFloat = count == 6 ? 0.12 : (count == 5 ? 0.14 : 0.17)
-        bandWidth = min(previousWidth * 1.30, max(1, width * pitch - 3))
+        // Increase the prior 1.56× width by 20%, preserving a gap at narrow sizes.
+        bandWidth = min(baseWidth * 1.56 * 1.20, max(1, width * pitch - 3))
         switch count {
         case 4: centers = [0.19, 0.36, 0.53, 0.79]
         case 5: centers = [0.15, 0.29, 0.43, 0.57, 0.80]
@@ -120,6 +121,19 @@ struct IllustrationLayout {
     func band(at point: CGPoint) -> Int? {
         guard AxialBody().path(in: body).contains(point) else { return nil }
         return centers.firstIndex { abs(body.minX + width * $0 - point.x) <= bandWidth / 2 }
+    }
+}
+
+extension BandColor {
+    // Only the artwork uses the metallic finish. The underlying reference
+    // value remains constant across the white reflection and the edges.
+    var isMetal: Bool { self == .gold || self == .silver }
+
+    var standardFill: AnyShapeStyle {
+        guard isMetal else { return AnyShapeStyle(swatch) }
+        let edge = self == .gold ? BandColor.yellow.swatch : BandColor.gray.swatch
+        return AnyShapeStyle(LinearGradient(colors: [edge, .white, edge],
+                                            startPoint: .top, endPoint: .bottom))
     }
 }
 
@@ -140,14 +154,16 @@ struct ResistorIllustration: View {
 
     private func band(_ color: BandColor) -> some View {
         Rectangle()
-            .fill(color.swatch)
+            .fill(color.standardFill)
             .overlay {
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.20), location: 0),
-                    .init(color: .white.opacity(0.16), location: 0.35),
-                    .init(color: .clear, location: 0.50),
-                    .init(color: .black.opacity(0.32), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
+                if !color.isMetal {
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.20), location: 0),
+                        .init(color: .white.opacity(0.16), location: 0.35),
+                        .init(color: .clear, location: 0.50),
+                        .init(color: .black.opacity(0.32), location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
             }
             .overlay {
                 Rectangle().strokeBorder(.black.opacity(0.8), lineWidth: 1)

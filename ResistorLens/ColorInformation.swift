@@ -1,7 +1,7 @@
 import AppKit
 
-/// The pixel drives RGB and HSV. A known standard band retains its identity
-/// even when the rendered resistor has a highlight across it.
+/// Only a raw image pixel needs color classification. Known bands carry
+/// their detected or selected identity alongside the appropriate RGB value.
 struct ColorReading: Equatable {
     let rgb: RGB
     let color: BandColor

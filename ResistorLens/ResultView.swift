@@ -31,14 +31,40 @@ extension BandColor {
     }
 }
 
+extension ColorReading {
+    @MainActor
+    static func standard(_ color: BandColor, role: BandRole) -> ColorReading? {
+        guard color != .unknown, color != .none,
+              let swatch = NSColor(color.swatch).usingColorSpace(.sRGB) else { return nil }
+        let rgb = RGB(r: swatch.redComponent * 255, g: swatch.greenComponent * 255,
+                      b: swatch.blueComponent * 255)
+        return ColorReading(rgb, color: color, role: role)
+    }
+}
+
 struct BandEntry {
+    // Keep the detector's classification, including its surface analysis,
+    // separate from the editable color. RGB alone can misclassify metals.
+    let detectedColor: BandColor
     var color: BandColor
-    /// Nil if no evidence was available for that band.
-    var confidencePercent: Int?
-    var manuallyEdited: Bool = false
-    var sample: RGB? = nil
-    var fraction: ClosedRange<Double>? = nil
-    var comparison: BandComparison? = nil
+    let confidencePercent: Int?
+    var manuallyEdited = false
+    let sample: RGB?
+    var fraction: ClosedRange<Double>?
+    let comparison: BandComparison?
+
+    init(_ estimate: BandEstimate?) {
+        detectedColor = estimate?.color ?? .unknown
+        color = detectedColor
+        confidencePercent = estimate?.confidencePercent
+        sample = estimate?.sample
+        fraction = estimate?.fraction
+        comparison = estimate?.comparison
+    }
+
+    func sampledReading(role: BandRole) -> ColorReading? {
+        sample.map { ColorReading($0, color: detectedColor, role: role) }
+    }
 }
 
 enum ReadingDirection {
@@ -84,11 +110,8 @@ final class ResultState: ObservableObject {
     }
 
     private static func makeEntries(_ detection: DetectionResult) -> [BandEntry] {
-        var rows = detection.bands.prefix(6).map {
-            BandEntry(color: $0.color, confidencePercent: $0.confidencePercent,
-                      sample: $0.sample, fraction: $0.fraction, comparison: $0.comparison)
-        }
-        while rows.count < 6 { rows.append(BandEntry(color: .unknown, confidencePercent: nil)) }
+        var rows = detection.bands.prefix(6).map { BandEntry($0) }
+        while rows.count < 6 { rows.append(BandEntry(nil)) }
         return rows
     }
 
@@ -322,6 +345,43 @@ struct ResultView: View {
     let showSettings: () -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            results
+            Divider()
+            actions
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+        }
+        .frame(minWidth: 710, minHeight: 620)
+        .onExitCommand { NSApp.keyWindow?.close() }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            // The magnifier handles F when present, including its drag guard.
+            let flip = Button("Flip Order - F") { state.reverse() }
+            if state.capturedCrop == nil {
+                flip.keyboardShortcut("f", modifiers: [])
+            } else {
+                flip
+            }
+            Spacer()
+            Text("Press S to hear the selected value.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button("Speak - S") { state.speakResult() }
+                .keyboardShortcut("s", modifiers: [])
+                .disabled(state.reading == nil)
+            Button("Copy ⌘C") { state.copyResult() }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(state.reading == nil)
+            Button("Try Again - T") { rescan() }
+                .keyboardShortcut("t", modifiers: [])
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private var results: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -330,7 +390,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v16 – Screen-image estimate")
+                    Text("v17 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {
@@ -381,7 +441,7 @@ struct ResultView: View {
                                         in: RoundedRectangle(cornerRadius: 8))
                             .overlay {
                                 ColorInspector(session: state.inspection,
-                                               source: .decoded(state.displayColors, settings.highContrastEdges))
+                                               source: .decoded(state.displayColors))
                                     .allowsHitTesting(false)
                             }
                         if warning.shouldWarn {
@@ -390,7 +450,7 @@ struct ResultView: View {
                         Toggle("High-contrast band edges", isOn: $settings.highContrastEdges)
                             .toggleStyle(.checkbox)
                             .font(.caption)
-                        Text("Hold Option over the preview to inspect highlights and band colors.")
+                        Text("Hold Option over a band to inspect its decoded color.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -431,7 +491,7 @@ struct ResultView: View {
                         Text("Band editor").font(.headline)
                         Text(state.activeDirection.label).font(.subheadline.bold())
                         Spacer()
-                        Text("Hold Option over Sample or Standard to inspect a color.")
+                        Text("Hold Option over Sampled or Standard to inspect a color.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -502,25 +562,12 @@ struct ResultView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 8) {
-                    Button("Reverse order") { state.reverse() }
-                    Spacer()
-                    Button("Speak") { state.speakResult() }
-                        .disabled(state.reading == nil)
-                    Button("Copy") { state.copyResult() }
-                        .disabled(state.reading == nil)
-                    Button("Try again") { rescan() }
-                        .buttonStyle(.borderedProminent)
-                }
-
                 Text("Verify the result with a multimeter before using the resistor in a circuit.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             .padding(18)
         }
-        .frame(minWidth: 710, minHeight: 620)
-        .onExitCommand { NSApp.keyWindow?.close() }
     }
 }
 
@@ -651,30 +698,38 @@ private struct BandSwatches: View {
     let session: InspectionSession
 
     var body: some View {
-        HStack(spacing: 5) {
-            chip("Sample", entry.sample?.displayColor, entry.sample?.hex ?? "No sample",
-                 .sample(entry.sample, role))
-            chip("Standard", entry.color == .unknown || entry.color == .none ? nil : entry.color.swatch,
-                 entry.color.rawValue, .standard(entry.color, role))
+        let sampled = entry.sampledReading(role: role)
+        let standard = ColorReading.standard(entry.color, role: role)
+        HStack(spacing: 8) {
+            chip("Sampled", name: sampled?.color.rawValue ?? "—",
+                 fill: AnyShapeStyle(entry.sample?.displayColor ?? .clear), reading: sampled)
+            chip("Standard", name: entry.color.rawValue,
+                 fill: entry.color.standardFill, reading: standard)
         }
     }
 
-    private func chip(_ title: String, _ color: Color?, _ detail: String,
-                      _ source: InspectionSource) -> some View {
+    private func chip(_ title: String, name: String, fill: AnyShapeStyle,
+                      reading: ColorReading?) -> some View {
         VStack(spacing: 3) {
+            Text(name)
+                .font(.subheadline.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             RoundedRectangle(cornerRadius: 4)
-                .fill(color ?? Color.clear)
-                .frame(width: 49, height: 24)
+                .fill(reading == nil ? AnyShapeStyle(Color.clear) : fill)
+                .frame(height: 24)
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2))
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.black.opacity(0.75)))
-                .overlay { if color == nil { Text("—") } }
+                .overlay { if reading == nil { Text("—") } }
                 .overlay {
-                    ColorInspector(session: session, source: source)
+                    ColorInspector(session: session, source: .swatch(reading))
                         .allowsHitTesting(false)
                 }
-            Text(title).font(.caption2.weight(.medium))
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
+        .frame(width: 68)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title + " " + detail)
+        .accessibilityLabel(title + " " + name)
+        .accessibilityValue(reading?.components ?? "No color value")
     }
 }

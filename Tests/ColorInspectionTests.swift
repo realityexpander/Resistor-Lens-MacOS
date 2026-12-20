@@ -92,9 +92,9 @@ enum ColorInspectionTests {
             return view
         }
         let captured = sensor(.captured(crop, map, state), x: 0, y: 100)
-        let preview = sensor(.decoded(state.currentColors, false), x: 360, y: 100)
-        let sample = sensor(.sample(state.entries[2].sample, .multiplier), x: 0, y: 0)
-        let standard = sensor(.standard(.green, .multiplier), x: 90, y: 0)
+        let preview = sensor(.decoded(state.currentColors), x: 360, y: 100)
+        let sample = sensor(.swatch(state.entries[2].sampledReading(role: .multiplier)), x: 0, y: 0)
+        let standard = sensor(.swatch(ColorReading.standard(.green, role: .multiplier)), x: 90, y: 0)
         sample.setFrameSize(CGSize(width: 49, height: 24))
         standard.setFrameSize(CGSize(width: 49, height: 24))
         func inspect(_ view: NSView, _ point: CGPoint, option: Bool = true, down: Bool = false) -> ColorReading? {
@@ -112,9 +112,9 @@ enum ColorInspectionTests {
         check(inspect(sample, chipCenter)?.rgb == red.rgb, "Original sample")
         check(inspect(standard, chipCenter)?.color == .green, "Standard color")
         check(inspect(standard, chipCenter)?.rgb == RGB(r: 0, g: 199, b: 31), "Green \(String(describing: inspect(standard, chipCenter)))")
-        standard.source = .standard(.none, .tolerance)
+        standard.source = .swatch(ColorReading.standard(.none, role: .tolerance))
         check(inspect(standard, chipCenter) == nil)
-        sample.source = .sample(nil, .digit(1))
+        sample.source = .swatch(BandEntry(nil).sampledReading(role: .digit(1)))
         check(inspect(sample, chipCenter) == nil)
         if failures == 0 { print("PASS Option on zoomed capture and both swatches, release, drag suppression and absent colors") }
 
@@ -123,24 +123,77 @@ enum ColorInspectionTests {
         let middle = CGPoint(x: x, y: layout.body.midY)
         let highlight = CGPoint(x: x, y: layout.body.minY + layout.height * 0.35)
         check(inspect(preview, middle)?.color == .red && inspect(preview, middle)?.role == .multiplier)
-        if let sampledRed = inspect(preview, middle)?.rgb {
-            check(sampledRed.r > 240 && sampledRed.g < 25 && sampledRed.b < 25, "Band \(sampledRed)")
-            let shine = inspect(preview, highlight)?.rgb.g
-            check((shine ?? -1) > sampledRed.g, "Highlight \(String(describing: shine)), center \(sampledRed.g)")
-        }
+        check(inspect(preview, middle)?.rgb == RGB(r: 255, g: 0, b: 0))
+        check(inspect(preview, highlight) == inspect(preview, middle), "Highlight changed decoded RGB")
         check(inspect(preview, .zero) == nil)
-        preview.source = .decoded([.yellow, .violet, .green, .gold], true)
-        check((inspect(preview, middle)?.rgb.g ?? -1) > 180, "Discard stale preview on band edits")
-        let cache = PreviewPixels()
+        check(inspect(preview, CGPoint(x: layout.body.midX + 0.14 * layout.width, y: middle.y)) == nil,
+              "Ceramic gap must not report a band")
+        preview.source = .decoded([.yellow, .violet, .green, .gold])
+        check(inspect(preview, middle)?.rgb == RGB(r: 0, g: 199, b: 31), "Refresh preview on band edits")
+        for missing in [BandColor.unknown, .none] {
+            preview.source = .decoded([.yellow, .violet, missing, .gold])
+            check(inspect(preview, middle) == nil)
+        }
         for count in 4...6 {
             let layout = IllustrationLayout(size: size, count: count)
-            let source = InspectionSource.decoded(Array(repeating: .red, count: count), false)
+            let source = InspectionSource.decoded(Array(repeating: .red, count: count))
+            let v16 = 1.56 * max(12, min(19, layout.width / 19))
+            check(abs(layout.bandWidth - 1.2 * v16) < 0.001)
             for (index, center) in layout.centers.enumerated() {
                 let p = CGPoint(x: layout.body.minX + center * layout.width, y: layout.body.midY)
-                let reading = source.reading(at: p, size: size, scale: 2, cache: cache)
-                check(reading?.role == BandRole.at(index, total: count), "Band \(index + 1) of \(count) at \(p) = \(String(describing: reading))")
+                let reading = source.reading(at: p, size: size)
+                check(reading?.role == BandRole.at(index, total: count), "Band \(index + 1) of \(count)")
+                let inside = CGPoint(x: p.x + layout.bandWidth / 2 - 0.5, y: p.y)
+                let outside = CGPoint(x: inside.x + 1, y: p.y)
+                check(source.reading(at: inside, size: size) == reading, "Wider edge excluded")
+                check(source.reading(at: outside, size: size) == nil, "Outside edge included")
             }
         }
-        if failures == 0 { print("PASS Option on decoded bands, highlight RGB, cache invalidation and all 4/5/6-band roles at 2x") }
+        if failures == 0 { print("PASS decoded values across highlights, wider edges, gaps, edits and 4/5/6-band roles") }
+
+        // A gray sample can be detected as silver by its surface. A manual
+        // correction to white must change only the standard and the preview.
+        let gray = RGB(r: 118, g: 118, b: 118)
+        var entry = BandEntry(BandEstimate(color: .silver, confidencePercent: 70, sample: gray))
+        entry.color = .white
+        sample.source = .swatch(entry.sampledReading(role: .multiplier))
+        standard.source = .swatch(ColorReading.standard(entry.color, role: .multiplier))
+        check(inspect(sample, chipCenter)?.color == .silver && inspect(sample, chipCenter)?.rgb == gray)
+        check(inspect(standard, chipCenter)?.color == .white)
+        check(inspect(sample, chipCenter)?.decoded == "Multiplier = ×0.01")
+        if failures == 0 { print("PASS sampled metal retains detection and RGB independently of standard edits") }
+
+        let bands: [BandColor] = [.yellow, .gray, .silver, .gold]
+        preview.source = .decoded(bands)
+        let renderer = ImageRenderer(content: ResistorIllustration(colors: bands, highContrastEdges: true)
+            .frame(width: size.width, height: size.height))
+        renderer.scale = 2
+        guard let image = renderer.cgImage, let art = ImagePixels(image: image) else {
+            check(false, "Preview rendering failed")
+            return
+        }
+        for i in [2, 3] {
+            let color = bands[i]
+            let role = BandRole.at(i, total: 4)
+            let reference = ColorReading.standard(color, role: role)
+            standard.source = .swatch(reference)
+            let cx = layout.body.minX + layout.width * layout.centers[i]
+            func at(_ fraction: CGFloat) -> CGPoint {
+                CGPoint(x: cx, y: layout.body.minY + layout.height * fraction)
+            }
+            for y: CGFloat in [0.15, 0.5, 0.85] {
+                check(inspect(preview, at(y)) == reference && reference?.color == color)
+                check(inspect(standard, CGPoint(x: 24, y: 24*y)) == reference)
+                let pixel = art.color(x: Int(cx * 2), y: Int(at(y).y * 2))
+                if y == 0.5 {
+                    check(min(pixel.r, pixel.g, pixel.b) > 235, "Missing white center \(color): \(pixel)")
+                } else if color == .gold {
+                    check(pixel.r > 225 && pixel.g > 195 && pixel.b < 145, "Gold edge \(pixel)")
+                } else {
+                    check(abs(pixel.r - pixel.b) < 10 && pixel.r < 205, "Silver edge \(pixel)")
+                }
+            }
+        }
+        if failures == 0 { print("PASS rendered vertical silver and gold gradients at 2x with constant Option readings") }
     }
 }
