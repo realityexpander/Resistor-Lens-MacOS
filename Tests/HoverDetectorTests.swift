@@ -95,6 +95,8 @@ struct HoverDetectorTests {
         let minority = [candidate(105, -0.065, 89, result), candidate(108, 0.065, 89, result)]
         let contested = RadarMatch.schedule(stable + minority, radius: 150)
         verify(contested.count == 1 && contested[0].result.colors == five && contested[0].agreements == 3)
+        let weak = [-0.08, -0.04, 0.04, 0.08].map { candidate(110, $0, 67, other) }
+        verify(RadarMatch.schedule(weak + [early], radius: 150).first?.result.colors == four)
         let isolated = RadarMatch.schedule([early, candidate(110, .pi, 83, other)], radius: 150)
         verify(isolated.first?.result.colors == four)
         let split = RadarMatch.schedule([early, candidate(115, .pi, 90, result)], radius: 150)
@@ -179,6 +181,10 @@ struct HoverDetectorTests {
         verify(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
         verify(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
         let washed = fixture(four, washedCenter: true)
+        let jitteredCenter = HoverDetector.matches(image: horizontal, cursor: left, sensitivity: 1,
+                                                  radius: 250, threshold: 60, jitter: 15)
+        verify(jitteredCenter.first?.offset == .zero && jitteredCenter.first?.result.colors == four,
+               "Jitter changed a stable reading centered on the cursor")
         let manual = ColorBandDetector.detect(image: washed, pixelStart: CGPoint(x: 50, y: 140),
                                               pixelEnd: CGPoint(x: 230, y: 140))
         let recovered = scan(washed)

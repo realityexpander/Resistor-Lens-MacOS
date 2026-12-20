@@ -104,7 +104,7 @@ enum HoverDetector {
         // The middle of an arc of supported directions is more likely to
         // pass through the full barrel than its brightest outer edge.
         let profiles = proposals.filter { $0.transverse }
-        let direct = proposals.filter { !$0.transverse && $0.quality > -3.5 }
+        let direct = proposals.filter { !$0.transverse && $0.axis.offset == .zero && $0.quality > -3.5 }
         proposals = proposals.compactMap { original in
             var p = original
             let axis = p.axis
@@ -129,9 +129,17 @@ enum HoverDetector {
         // Do not run a full 2D fit on thousands of rays, or count the same
         // pixels multiple times when body estimates or jitter offsets coincide.
         var groups: [[Proposal]] = []
-        for proposal in proposals.sorted(by: { $0.quality > $1.quality }) {
+        // Jitter is a recovery pass. Give the true pointer its full set of
+        // independent verification lines even when many offsets are enabled.
+        let ordered = proposals.sorted {
+            let a = $0.axis.offset == .zero, b = $1.axis.offset == .zero
+            return a != b ? a : $0.quality > $1.quality
+        }
+        for proposal in ordered {
             if Task.isCancelled { return [] }
-            if let i = groups.firstIndex(where: { $0[0].axis.overlaps(proposal.axis) }) {
+            if let i = groups.firstIndex(where: {
+                ($0[0].axis.offset == .zero) == (proposal.axis.offset == .zero) && $0[0].axis.overlaps(proposal.axis)
+            }) {
                 if groups[i].count < 5 && !groups[i].contains(where: { $0.axis.sameLine(as: proposal.axis) }) {
                     groups[i].append(proposal)
                 }
@@ -142,6 +150,13 @@ enum HoverDetector {
         var hits: [RadarMatch] = []
         for var group in groups {
             let seed = group[0].axis
+            if seed.offset != .zero {
+                let centered = hits.filter { $0.offset == .zero && seed.overlaps($0.axis) }
+                if centered.contains(where: { hit in
+                    centered.contains { !hit.axis.sameLine(as: $0.axis) && hit.result.colors == $0.result.colors }
+                }) { continue }
+            }
+            var measured: [RadarMatch] = []
             // At coarse angular resolution (or zero jitter) a narrow barrel
             // may only intersect one ray. Verify the neighboring rays too.
             if group.count < 3 {
@@ -175,7 +190,19 @@ enum HoverDetector {
                 let coverage = Double(reading.measuredBands) / Double(bands.count)
                 let quality = 0.9 * reading.confidence + 0.1 * Double(reading.weakestBand)
                             + 5 * coverage - 8 * Double(reading.adjustments)
-                hits.append(RadarMatch(result: reading, axis: axis, rank: quality + candidate.quality))
+                measured.append(RadarMatch(result: reading, axis: axis, rank: quality + candidate.quality))
+            }
+            // An off-tip result needs corroboration from another physical
+            // line. A stray high-confidence chord cannot trigger a popup.
+            if seed.offset == .zero {
+                hits += measured
+            } else {
+                hits += measured.filter { hit in
+                    measured.contains {
+                        $0.result.colors == hit.result.colors && !hit.axis.sameLine(as: $0.axis) &&
+                        max(hit.distance, $0.distance) <= 1.20 * min(hit.distance, $0.distance)
+                    }
+                }
             }
         }
         guard !Task.isCancelled else { return [] }
@@ -610,7 +637,12 @@ struct RadarMatch {
             var winner = first
             var best = -Double.infinity
             for hit in window {
-                let neighbors = window.filter { hit.axis.overlaps($0.axis) }
+                let local = window.filter { hit.axis.overlaps($0.axis) }
+                // Count agreement among comparably well measured lines. Many
+                // weak oblique cuts must not outvote a clean centered scan.
+                let floor = (local.map(\.rank).max() ?? hit.rank) - 13
+                guard hit.rank >= floor else { continue }
+                let neighbors = local.filter { $0.rank >= floor }
                 let agreeing = neighbors.filter { $0.result.colors == hit.result.colors }
                 let count = Double(agreeing.count)
                 let average = agreeing.reduce(0.0) { $0 + $1.rank } / count
