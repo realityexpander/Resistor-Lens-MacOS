@@ -66,10 +66,25 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
           APPLE_TEAM_ID=$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
           [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "APPLE_TEAM_ID must be a ten-character team ID"; exit 1; }
-          security find-identity -p codesigning "$kc" | grep -q 'Developer ID Application:' || { echo "Missing Developer ID Application certificate"; exit 1; }
-          security find-identity -v -p codesigning "$kc" | grep -q 'Developer ID Application:' || { echo "Developer ID certificate is present but not trusted or expired"; exit 1; }
-          identity=$(security find-identity -v -p codesigning "$kc" | awk -v team="$APPLE_TEAM_ID" 'index($0,"Developer ID Application:") && index($0,"(" team ")") {print $2}')
-          [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "Expected one valid Developer ID Application identity matching APPLE_TEAM_ID"; exit 1; }
+          security find-certificate -a -p "$kc" > "$RUNNER_TEMP/public.pem"
+          identity=$(python3 - "$RUNNER_TEMP/public.pem" <<'PYTHON'
+          import os, re, subprocess, sys, hashlib, ssl
+          certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", open(sys.argv[1]).read(), re.S)
+          if not certs:
+              sys.exit("No certificate available after import")
+          for pem in certs:
+              subject = subprocess.check_output(["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"], input=pem+"\n", text=True)
+              if "CN=Developer ID Application:" not in subject:
+                  continue
+              if "OU="+os.environ["APPLE_TEAM_ID"] not in subject.split(","):
+                  sys.exit("Certificate team differs from APPLE_TEAM_ID")
+              print(hashlib.sha1(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper())
+              break
+          else:
+              sys.exit("Exported certificate subject is not Developer ID Application")
+          PYTHON
+          )
+          security find-identity -v -p codesigning "$kc" | grep -Fq "$identity" || { echo "Certificate matches team but macOS cannot validate its trust chain or key"; exit 1; }
           codesign --force --options runtime --timestamp --keychain "$kc" --sign "$identity" "$app"
           codesign --verify --deep --strict "$app"
           info=$(codesign -dvvv "$app" 2>&1)
