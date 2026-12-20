@@ -67,6 +67,7 @@ enum HoverDetector {
         let start: CGPoint   // native pixels, at the outer edges of the ink
         let end: CGPoint
         let quality: Double
+        var transverse = false
     }
 
     /// One snapshot per dwell. Radar distances use display coordinates, while
@@ -83,8 +84,12 @@ enum HoverDetector {
                   origin.y * pixelScale < Double(pixels.height) else { return [] }
             let reach = radius + Int(ceil(hypot(offset.x, offset.y)))
             let ray = Probe(pixels: pixels, cursor: origin, angle: angle, radius: reach, scale: pixelScale)
-            return locate(ray, angle: angle, offset: offset, contrast: contrast, reach: reach)
+            var found = locate(ray, angle: angle, offset: offset, contrast: contrast, reach: reach)
                 .filter { $0.axis.distance <= Double(radius) }
+            if offset == .zero, let extra = transverse(ray, angle: angle, level: level, radius: radius) {
+                found.append(extra)
+            }
+            return found
         }
         var proposals: [Proposal] = []
         for offset in offsets(jitter: jitter) {
@@ -132,11 +137,16 @@ enum HoverDetector {
                       first.lowerBound < 0.14, last.upperBound > 0.86,
                       Set(bands.map(\.color)).count > 1,
                       let reading = HoverReading(bands: bands, threshold: threshold) else { continue }
+                var axis = candidate.axis
+                if candidate.transverse {
+                    guard let verified = verifyAxis(candidate, bands: bands, scale: pixelScale) else { continue }
+                    axis = verified
+                }
                 // Keep reliability separate from the reported confidence.
                 let coverage = Double(reading.measuredBands) / Double(bands.count)
                 let quality = 0.9 * reading.confidence + 0.1 * Double(reading.weakestBand)
                             + 5 * coverage - 8 * Double(reading.adjustments)
-                hits.append(RadarMatch(result: reading, axis: candidate.axis, rank: quality + candidate.quality))
+                hits.append(RadarMatch(result: reading, axis: axis, rank: quality + candidate.quality))
             }
         }
         guard !Task.isCancelled else { return [] }
@@ -149,11 +159,9 @@ enum HoverDetector {
         var candidates: [Proposal] = []
         for body in bodyColors(in: probe.samples) {
             let stripes = findStripes(in: probe.samples, body: body, contrast: contrast)
-            // A faint or obscured stripe may be visible on parallel rows.
-            // The shared detector must still find a complete 4/5/6-band code.
-            guard stripes.count >= 3 else { continue }
-            for first in 0...(stripes.count - 3) {
-                for count in 3...min(6, stripes.count - first) {
+            guard stripes.count >= 4 else { continue }
+            for first in 0...(stripes.count - 4) {
+                for count in 4...min(6, stripes.count - first) {
                     let before = first > 0 ? stripes[first - 1] : nil
                     let after = first + count < stripes.count ? stripes[first + count] : nil
                     if let candidate = assess(Array(stripes[first..<(first + count)]),
@@ -166,6 +174,163 @@ enum HoverDetector {
             }
         }
         return candidates
+    }
+
+    /// A highlight or a pale metallic ring can erase a boundary on a single
+    /// ray. Find paired edges on seven parallel profiles, independently of hue.
+    /// The response is strongest where the two flanks resemble each other and
+    /// the center differs from both. This proposes endpoints, never a color.
+    private static func transverse(_ probe: Probe, angle: Double, level: Int, radius: Int) -> Proposal? {
+        let count = min(radius + 1, probe.samples.count - probe.cursorIndex)
+        guard count >= 40 else { return nil }
+        // A coarse profile may merge adjacent rings. Never turn a clear
+        // run of more than six stripes into a shorter standard code.
+        for body in bodyColors(in: probe.samples) {
+            let stripes = findStripes(in: probe.samples, body: body, contrast: [56.0, 42.0, 30.0][level])
+            let full = stripes.filter { stripe in
+                guard stripe.center >= probe.cursorIndex - 3, stripe.width >= 3 else { return false }
+                let center = probe.samples[stripe.center]
+                return [-6.0, 6.0].allSatisfy { distance in
+                    guard let p = probe.neighbor(at: stripe.center, across: distance) else { return false }
+                    return p.difference(center) < 48 && p.difference(body) > 30
+                }
+            }
+            if full.count > 6 { return nil }
+        }
+        let spread = min(16, max(4, radius / 9))
+        let offsets = [-spread, -3 * spread / 4, -spread / 2, 0, spread / 2, 3 * spread / 4, spread]
+        let margin = 24
+        var rows: [[RGB]] = []
+        for offset in offsets {
+            var line: [RGB] = []
+            line.reserveCapacity(count + 2 * margin)
+            let d = Double(offset)
+            func pixel(_ j: Int) -> RGB {
+                let p = probe.point(j + probe.cursorIndex, across: d)
+                return probe.pixels.color(x: Int(p.x.rounded()), y: Int(p.y.rounded()))
+            }
+            var a = pixel(-margin - 1), b = pixel(-margin)
+            for x in -margin..<(count + margin) {
+                let c = pixel(x + 1)
+                line.append(RGB(r: (a.r + 2*b.r + c.r) / 4, g: (a.g + 2*b.g + c.g) / 4,
+                                b: (a.b + 2*b.b + c.b) / 4))
+                a = b
+                b = c
+            }
+            rows.append(line)
+        }
+        let cutoff = [14.0, 9.0, 7.0][level]
+        var best: Proposal?
+        for width in [5, 9, 13, 18, 24] where count >= width * 5 {
+            var response = [Double](repeating: 0, count: count)
+            var flanks = response
+            var signals = [Double](repeating: 0, count: rows.count)
+            for x in 0..<count {
+                let j = x + margin
+                var votes = 0
+                for i in rows.indices {
+                    let a = rows[i][j - width], b = rows[i][j], c = rows[i][j + width]
+                    let v = min(a.difference(b), b.difference(c)) - 0.55 * a.difference(c)
+                    signals[i] = v
+                    if v >= cutoff { votes += 1 }
+                }
+                guard votes >= 4 else { continue }
+                flanks[x] = min(max(signals[0], signals[1]), max(signals[5], signals[6]))
+                signals.sort()
+                response[x] = signals[3]
+            }
+            let strongest = response.indices.filter { x in
+                response[x] >= cutoff && (x == 0 || response[x] > response[x - 1]) &&
+                    (x + 1 == count || response[x] >= response[x + 1])
+            }.sorted { response[$0] > response[$1] }
+            var peaks: [Int] = []
+            for x in strongest where !peaks.contains(where: { Double(abs(x - $0)) < Double(width) * 1.55 }) {
+                peaks.append(x)
+                if peaks.count == 8 { break }
+            }
+            guard peaks.count >= 3 else { continue }
+            peaks.sort()
+            for start in 0...min(1, peaks.count - 3) {
+                for n in 3...min(6, peaks.count - start) {
+                    let indices = Array(peaks[start..<(start + n)])
+                    let gaps = zip(indices, indices.dropFirst()).map { $1 - $0 }
+                    guard let pitch = gaps.min(), let widest = gaps.max(),
+                          Double(pitch) <= 3.8 * Double(width), widest <= 6 * width,
+                          Double(widest) <= 3.1 * Double(pitch) else { continue }
+                    var first = indices[0], last = indices[n - 1]
+                    // Three supported edges can suggest a missing tolerance
+                    // ring. Only the complete manual detector can confirm it.
+                    if n == 3 {
+                        let ratio = Double(first) / Double(pitch)
+                        if ratio > 1.2 && ratio < 2.9 && response[first] >= 14 {
+                            first = Int(0.6 * Double(width))
+                        } else if ratio < 0.65 && Double(widest) < 1.5 * Double(pitch) {
+                            last += Int(1.65 * Double(pitch))
+                        } else { continue }
+                    }
+                    let span = last - first
+                    guard span >= 28, span <= 18 * width, Double(first) <= 0.36 * Double(span),
+                          indices.filter({ response[$0] > 25 }).count >= 2,
+                          indices.filter({ flanks[$0] > cutoff }).count >= max(2, n - 2) else { continue }
+                    if start > 0 && response[peaks[start - 1]] > 24 &&
+                        (first - peaks[start - 1]) * 4 < widest * 7 { continue }
+                    if start + n < peaks.count && response[peaks[start + n]] > 24 &&
+                        (peaks[start + n] - indices[n - 1]) * 4 < widest * 7 { continue }
+                    if n > 3 && n < 6 && widest * 2 > pitch * 3 &&
+                        gaps[0] != widest && gaps[n - 2] != widest { continue }
+                    let lo = max(0, first - width / 2)
+                    let hi = last + width / 2
+                    guard hi < count else { continue }
+                    var score = 0.0
+                    for i in indices {
+                        let center = min(100, response[i])
+                        score += 0.43 * center + 0.57 * min(center, max(0, flanks[i]))
+                    }
+                    score /= Double(n)
+                    score += 2 * Double(min(5, n)) - 5 * max(0, Double(first) / Double(width) - 1)
+                    score += 10 * min(1, 2 * Double(width) / Double(pitch))
+                    if n == 3 { score -= 12 }
+                    if n >= 4 {
+                        let i = gaps[0] < gaps[n - 2] ? 0 : n - 3
+                        score -= Double(abs(gaps[i] - gaps[i + 1]))
+                    }
+                    guard score >= [48.0, 36.0, 30.0][level] else { continue }
+                    let quality = min(-5, (score - 120) * 0.2)
+                    if let best, best.quality >= quality { continue }
+                    let length = Double(hi) + min(Double(width), Double(span) * 0.12)
+                    guard length <= Double(radius) else { continue }
+                    let axis = RadarAxis(angle: angle, length: length, halfWidth: Double(span) * 0.2, offset: .zero)
+                    best = Proposal(axis: axis, start: probe.point(probe.cursorIndex + lo),
+                                    end: probe.point(probe.cursorIndex + hi), quality: quality, transverse: true)
+                }
+            }
+        }
+        return best
+    }
+
+    /// A chord exiting through the side of a resistor can resemble a
+    /// shorter component. Check the measured 2D paint on both sides of
+    /// the proposed axis and use it to size the outline.
+    private static func verifyAxis(_ proposal: Proposal, bands: [BandEstimate], scale: Double) -> RadarAxis? {
+        let axis = proposal.axis
+        let dx = cos(axis.angle), dy = sin(axis.angle)
+        let span = hypot(proposal.end.x - proposal.start.x, proposal.end.y - proposal.start.y) / scale
+        var widths: [Double] = []
+        for (index, band) in bands.enumerated() {
+            guard let region = band.region else { continue }
+            var below = 0.0, above = 0.0
+            for p in region.outline {
+                let y = ((p.y - proposal.start.y) * dx - (p.x - proposal.start.x) * dy) / scale
+                below = max(below, -y)
+                above = max(above, y)
+            }
+            if (index == 0 || index == bands.count - 1) && min(below, above) < 0.084 * span &&
+                max(below, above) > 0.19 * span { return nil }
+            if min(below, above) >= 0.075 * span { widths.append((below + above) * 0.5) }
+        }
+        guard widths.count >= (bands.count + 1) / 2 else { return nil }
+        let half = widths.sorted()[widths.count / 2] + 2
+        return RadarAxis(angle: axis.angle, length: axis.length, halfWidth: half, offset: axis.offset)
     }
 
     /// Ray from the lead. A short margin behind the tip lets the user

@@ -119,6 +119,14 @@ struct HoverDetectorTests {
             HoverDetector.matches(image: image, cursor: cursor, sensitivity: sensitivity,
                                   radius: radius, threshold: threshold)
         }
+        var failures = 0
+        func checkScan(_ valid: Bool, _ description: String = "", line: Int = #line) {
+            if !valid {
+                print("FAIL hover case \(line) \(description)")
+                failures += 1
+            }
+        }
+        defer { verify(failures == 0) }
         func scan(_ image: CGImage, _ sensitivity: Int = 1, at cursor: CGPoint? = nil) -> HoverReading? {
             matches(image, sensitivity, at: cursor ?? left).first?.result
         }
@@ -126,8 +134,8 @@ struct HoverDetectorTests {
         let dim = fixture(shadedBands, ink: [.yellow: [185,174,50,255], .orange: [182,102,43,255],
                                               .gold: [170,130,46,255]])
         let dimResult = scan(dim)
-        verify(dimResult?.colors == shadedBands, "Shaded inks: \(String(describing: dimResult?.colors))")
-        verify(scan(fixture(four, ink: [.violet: [135,171,198,255]])) == nil)
+        checkScan(dimResult?.colors == shadedBands, "Shaded inks: \(String(describing: dimResult?.colors))")
+        checkScan(scan(fixture(four, ink: [.violet: [135,171,198,255]])) == nil)
         print("PASS full hover scan distinguishes shaded yellow, orange, gold and missing paint")
 
         let horizontal = fixture(four)
@@ -158,50 +166,51 @@ struct HoverDetectorTests {
         } else {
             print("PASS 4/5/6 bands, all sensitivities, reverse, vertical and diagonal")
         }
-        defer { verify(orientationFailures == 0) }
+        checkScan(orientationFailures == 0)
 
-        verify(scan(fixture([])) == nil)
-        verify(scan(fixture(Array(four.prefix(3)))) == nil)
-        verify(scan(fixture(six + [.brown])) == nil)
-        verify(scan(fixture(four, thin: true)) == nil)
-        verify(scan(horizontal, at: CGPoint(x: 5, y: 5)) == nil)
+        checkScan(scan(fixture([])) == nil)
+        checkScan(scan(fixture(Array(four.prefix(3)))) == nil)
+        checkScan(scan(fixture(six + [.brown])) == nil)
+        checkScan(scan(fixture(four, thin: true)) == nil)
+        checkScan(scan(horizontal, at: CGPoint(x: 5, y: 5)) == nil)
         print("PASS blank, incomplete, excess, thin and distant patterns stay hidden")
 
         let hits = matches(horizontal, at: left)
         verify(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
         let hit = hits[0]
-        verify(hit.result.measuredBands == 4 && hit.agreements >= 3, "Expected 2D consensus")
+        print("Horizontal: \(hit.length) x \(hit.halfWidth), limit \(hit.confirmationRadius), \(hit.agreements) lines")
+        checkScan(hit.result.measuredBands == 4 && hit.agreements >= 3, "Expected 2D consensus")
         let native = HoverDetector.matches(image: horizontal, cursor: CGPoint(x: 14, y: 70), sensitivity: 1,
                                            radius: 125, threshold: 60, pixelScale: 2)
-        verify(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
-        verify(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
+        checkScan(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
+        checkScan(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
         let washed = fixture(four, washedCenter: true)
         let manual = ColorBandDetector.detect(image: washed, pixelStart: CGPoint(x: 50, y: 140),
                                               pixelEnd: CGPoint(x: 230, y: 140))
         let recovered = scan(washed)
-        verify(recovered?.colors == four && recovered?.colors == manual.bands.map(\.color))
-        verify(recovered?.measuredBands == 4)
+        checkScan(recovered?.colors == four && recovered?.colors == manual.bands.map(\.color))
+        checkScan(recovered?.measuredBands == 4)
         print("PASS manual and hover 2D measurements, neighboring-ray consensus, obscured stripe and Retina geometry")
         testLookAhead(hit.result)
         var sweep = RadarSweep(start: 1)
         let spin = 2 * Double.pi
-        verify(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
+        checkScan(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
         sweep.pause(on: hit, at: left)
-        verify(sweep.hold?.point == left)
-        verify(sweep.angle(at: 10, spin: spin) == hit.angle)
-        verify(sweep.angle(at: 600, spin: spin) == hit.angle)
+        checkScan(sweep.hold?.point == left)
+        checkScan(sweep.angle(at: 10, spin: spin) == hit.angle)
+        checkScan(sweep.angle(at: 600, spin: spin) == hit.angle)
         sweep.resume(at: 600)
-        verify(sweep.hold == nil && sweep.angle(at: 600, spin: spin) == hit.angle)
-        verify(abs(sweep.angle(at: 600.25, spin: spin) - hit.angle - .pi / 2) < 0.0001)
+        checkScan(sweep.hold == nil && sweep.angle(at: 600, spin: spin) == hit.angle)
+        checkScan(abs(sweep.angle(at: 600.25, spin: spin) - hit.angle - .pi / 2) < 0.0001)
         print("PASS cursor freezes on a match and resumes from the same angle after a long pause")
-        verify(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
-        verify(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
-        verify(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
-        verify(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
-        verify(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
+        checkScan(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
+        checkScan(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
+        checkScan(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
+        checkScan(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
+        checkScan(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
         let arrival = hit.arrival(speed: 30)
-        verify(hit.confirmationRadius == 250)
-        verify(abs(arrival - (250.0 / 30 + 0.025)) < 0.0001)
+        checkScan(hit.confirmationRadius == 250)
+        checkScan(abs(arrival - (250.0 / 30 + 0.025)) < 0.0001)
         let display = CGRect(x: -1280, y: -80, width: 1280, height: 800)
         for x: CGFloat in [-1279, -640, -1] {
             for y: CGFloat in [-79, 320, 719] {
@@ -210,20 +219,20 @@ struct HoverDetectorTests {
                     let axis = RadarAxis(angle: Double(degrees) * .pi / 180, length: 224, halfWidth: 27, offset: .zero)
                     let sample = RadarMatch(result: hit.result, axis: axis, rank: 1)
                     let frame = sample.placement(at: p, size: CGSize(width: 300, height: 160), in: display)!
-                    verify(display.contains(frame))
-                    verify(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
+                    checkScan(display.contains(frame))
+                    checkScan(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
                 }
             }
         }
         print("PASS endpoint-only radar, radius, deduplication, timing, geometry, 216 card positions")
-        verify(HoverDetector.offsets(jitter: 0) == [.zero])
+        checkScan(HoverDetector.offsets(jitter: 0) == [.zero])
         for _ in 0..<10 {
             let points = HoverDetector.offsets(jitter: 15)
-            verify(points.first == .zero && points.count == 17)
-            verify(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
+            checkScan(points.first == .zero && points.count == 17)
+            checkScan(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
         }
         let displaced = CGPoint(x: 28, y: 155)
-        verify(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
+        checkScan(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
         let started = ProcessInfo.processInfo.systemUptime
         let corrected = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 250, threshold: 60, jitter: 15)
@@ -231,39 +240,39 @@ struct HoverDetectorTests {
         let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1_000
         print("Hover benchmark: \(Int(milliseconds.rounded())) ms for 250 px radius, 15 px jitter, balanced")
         let aligned = corrected[0]
-        verify(aligned.offset.y < -9 && aligned.distance <= 250)
+        checkScan(aligned.offset.y < -9 && aligned.distance <= 250)
         let correctedEnd = CGPoint(x: displaced.x + aligned.offset.x + cos(aligned.angle) * aligned.length,
                                    y: displaced.y - aligned.offset.y - sin(aligned.angle) * aligned.length)
-        verify(aligned.protectedArea(at: displaced).contains(correctedEnd))
+        checkScan(aligned.protectedArea(at: displaced).contains(correctedEnd))
         let tooSmall = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 150, threshold: 60, jitter: 15)
-        verify(tooSmall.isEmpty, "Jitter must not exceed the selected radius")
+        checkScan(tooSmall.isEmpty, "Jitter must not exceed the selected radius")
         print("PASS bounded jitter, recovery at 15 px, deduplication, protected geometry and radius limit")
         let double = fixture(four, lower: five)
-        verify(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
-        verify(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
+        checkScan(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
+        checkScan(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
         let crop = CapturedResistorCrop(image: double, scanStartX: 0.2, scanEndX: 0.8)
         let upper = ScanLine(start: CGPoint(x: 56, y: 100), end: CGPoint(x: 224, y: 100))
         let lower = ScanLine(start: CGPoint(x: 56, y: 180), end: CGPoint(x: 224, y: 180))
-        verify(crop.detect(upper).bands.map(\.color) == four)
-        verify(crop.detect(lower).bands.map(\.color) == five)
-        verify(crop.detect(lower.reversed).bands.map(\.color) == Array(five.reversed()))
-        verify(crop.detect(ScanLine(start: .zero, end: CGPoint(x: 10, y: 0))).bands.isEmpty)
+        checkScan(crop.detect(upper).bands.map(\.color) == four)
+        checkScan(crop.detect(lower).bands.map(\.color) == five)
+        checkScan(crop.detect(lower.reversed).bands.map(\.color) == Array(five.reversed()))
+        checkScan(crop.detect(ScanLine(start: .zero, end: CGPoint(x: 10, y: 0))).bands.isEmpty)
         let screen = CGRect(x: -140, y: 50, width: 140, height: 140)
         let rotated = ResistorCrop.make(image: double, screenFrame: screen,
                                          from: CGPoint(x: -112, y: 140), to: CGPoint(x: -28, y: 140))!
-        verify(rotated.detect(rotated.originalLine).bands.map(\.color) == four)
+        checkScan(rotated.detect(rotated.originalLine).bands.map(\.color) == four)
         print("PASS editable endpoints, reversed pixels, short lines and nonzero Retina screen origin")
         let map = MagnifierTransform(imageSize: crop.pixelSize, viewport: CGSize(width: 340, height: 150),
                                       zoom: 2, pan: CGSize(width: 12, height: -6))
         let pixel = CGPoint(x: 152, y: 100)
         let rgb = crop.sample(at: map.pixel(map.position(pixel)))!
-        verify(ColorBandDetector.nearestColor(to: rgb) == .red)
-        verify(rgb.hex == "#D22326")
-        verify(crop.sample(at: CGPoint(x: -1, y: 100)) == nil)
+        checkScan(ColorBandDetector.nearestColor(to: rgb) == .red)
+        checkScan(rgb.hex == "#D22326")
+        checkScan(crop.sample(at: CGPoint(x: -1, y: 100)) == nil)
         let read = crop.detect(upper)
-        verify(read.bands[2].sample?.hex == rgb.hex)
-        verify(read.bands[2].fraction?.contains(upper.fraction(at: pixel)!) == true)
+        checkScan(read.bands[2].sample?.hex == rgb.hex)
+        checkScan(read.bands[2].fraction?.contains(upper.fraction(at: pixel)!) == true)
         print("PASS cached scan pixels, zoom and pan, color name, hex, band sample and location")
 
         let domain = "RadarTests." + UUID().uuidString
