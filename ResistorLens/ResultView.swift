@@ -526,7 +526,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v19 – Screen-image estimate")
+                    Text("v20 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {

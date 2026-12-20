@@ -151,6 +151,42 @@ enum ColorInspectionTests {
         }
         if failures == 0 { print("PASS decoded values across highlights, wider edges, gaps, edits and 4/5/6-band roles") }
 
+        let palette: [BandColor] = [.black, .brown, .red, .orange, .yellow, .green, .blue, .violet,
+                                    .gray, .white, .silver, .gold, .unknown, .none]
+        check(palette.map(\.previewLabel) == ["Blk", "Brn", "Red", "Orng", "Yel", "Grn", "Blu",
+                                             "Viol", "Gry", "Wht", "Slv", "Gld", "?", "None"])
+        for count in 4...6 {
+            for w: CGFloat in [280, 340, 560] {
+                let bounds = CGRect(x: 0, y: 0, width: w, height: 150)
+                let geometry = IllustrationLayout(size: bounds.size, count: count)
+                let view = ResistorIllustration(colors: Array(repeating: .orange, count: count),
+                                               highContrastEdges: true)
+                    .frame(width: w, height: 150)
+                let labels = ImageRenderer(content: view)
+                labels.scale = 2
+                guard let image = labels.cgImage, let pixels = ImagePixels(image: image) else {
+                    check(false, "Failed to render preview labels")
+                    continue
+                }
+                var right: CGFloat = 0
+                for index in geometry.centers.indices {
+                    let frame = geometry.labelFrame(at: index)
+                    check(bounds.contains(frame) && frame.minY > geometry.body.maxY && frame.minX > right)
+                    check(geometry.band(at: CGPoint(x: frame.midX, y: geometry.body.midY)) == index)
+                    check(geometry.band(at: CGPoint(x: frame.midX, y: frame.midY)) == nil)
+                    right = frame.maxX
+                    var ink = 0
+                    for y in Int(frame.minY * 2)..<Int(frame.maxY * 2) {
+                        for x in Int(frame.minX * 2)..<Int(frame.maxX * 2) {
+                            if pixels.bytes[4 * (y * pixels.width + x) + 3] > 128 { ink += 1 }
+                        }
+                    }
+                    check(ink > 30, "Missing label \(index + 1) of \(count) at width \(w)")
+                }
+            }
+        }
+        if failures == 0 { print("PASS preview abbreviations and rendered label alignment at three widths with 4/5/6 bands") }
+
         // A gray sample can be detected as silver by its surface. A manual
         // correction to white must change only the standard and the preview.
         let gray = RGB(r: 118, g: 118, b: 118)

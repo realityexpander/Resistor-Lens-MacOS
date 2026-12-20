@@ -96,6 +96,7 @@ struct IllustrationLayout {
     let width: CGFloat
     let height: CGFloat
     let bandWidth: CGFloat
+    let labelWidth: CGFloat
     let centers: [CGFloat]
 
     init(size: CGSize, count: Int) {
@@ -104,8 +105,10 @@ struct IllustrationLayout {
         height = min(108, width * 0.35)
         let baseWidth = max(12, min(19, width / 19))
         let pitch: CGFloat = count == 6 ? 0.12 : (count == 5 ? 0.14 : 0.17)
-        // Increase the prior 1.56× width by 20%, preserving a gap at narrow sizes.
-        bandWidth = min(baseWidth * 1.56 * 1.20, max(1, width * pitch - 3))
+        // Leave a three-point gap between adjacent labels and between painted bands.
+        let available = max(1, width * pitch - 3)
+        labelWidth = available
+        bandWidth = min(baseWidth * 1.56 * 1.20, available)
         switch count {
         case 4: centers = [0.19, 0.36, 0.53, 0.79]
         case 5: centers = [0.15, 0.29, 0.43, 0.57, 0.80]
@@ -115,7 +118,14 @@ struct IllustrationLayout {
     }
 
     var body: CGRect {
-        CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        // Reserve space under the body without shrinking the preview or its bands.
+        CGRect(x: (size.width - width) / 2, y: (size.height - height - 18) / 2,
+               width: width, height: height)
+    }
+
+    func labelFrame(at index: Int) -> CGRect {
+        CGRect(x: body.minX + centers[index] * width - labelWidth / 2,
+               y: body.maxY + 6, width: labelWidth, height: 16)
     }
 
     func band(at point: CGPoint) -> Int? {
@@ -125,6 +135,25 @@ struct IllustrationLayout {
 }
 
 extension BandColor {
+    var previewLabel: String {
+        switch self {
+        case .black: return "Blk"
+        case .brown: return "Brn"
+        case .red: return "Red"
+        case .orange: return "Orng"
+        case .yellow: return "Yel"
+        case .green: return "Grn"
+        case .blue: return "Blu"
+        case .violet: return "Viol"
+        case .gray: return "Gry"
+        case .white: return "Wht"
+        case .silver: return "Slv"
+        case .gold: return "Gld"
+        case .unknown: return "?"
+        case .none: return "None"
+        }
+    }
+
     // Only the artwork uses the metallic finish. The underlying reference
     // value remains constant across the white reflection and the edges.
     var isMetal: Bool { self == .gold || self == .silver }
@@ -212,6 +241,18 @@ struct ResistorIllustration: View {
                 .shadow(color: .black.opacity(0.17), radius: 4, y: 4)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .position(x: layout.body.midX, y: layout.body.midY)
+
+            ForEach(centers.indices, id: \.self) { index in
+                let frame = layout.labelFrame(at: index)
+                Text(colors[index].previewLabel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Illustration of \(colors.count)-band resistor. \(colors.map(\.rawValue).joined(separator: ", "))")
