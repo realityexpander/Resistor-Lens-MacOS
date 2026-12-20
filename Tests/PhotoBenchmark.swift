@@ -30,6 +30,9 @@ struct PhotoBenchmark {
         var exact = 0, metal = 0, read = 0, reversed = 0
         var shifted = 0, trials = 0, traced = 0, total = 0
         var times: [Double] = []
+        #if MANUAL_REGIONS
+        var radarExact = 0, radarMiss = 0
+        #endif
         for (i, fixture) in cases.enumerated() {
             let (photo, x1, y1, x2, y2, expected) = fixture
             let file = folder.appendingPathComponent("\(photo).jpg")
@@ -53,6 +56,18 @@ struct PhotoBenchmark {
                 trials += 1
             }
             #if MANUAL_REGIONS
+            // The hover locator gets just one endpoint. Use native pixels
+            // with a 1x, 2x or 3x display scale so the component fits in
+            // the 300-point search. Disable random jitter for repeatability.
+            let scale = max(1, ceil(hypot(dx, dy) / 245))
+            let tip = CGPoint(x: a.x / scale, y: a.y / scale)
+            let radar = HoverDetector.matches(image: image, cursor: tip, sensitivity: 1,
+                                              radius: 300, threshold: 60, pixelScale: scale)
+            let wanted = ResistorDecoder.decode(expected) ?? ResistorDecoder.decode(Array(expected.reversed()))
+            let found = radar.first?.result
+            if found?.reading == wanted { radarExact += 1 }
+            if found == nil { radarMiss += 1 }
+            print("Radar \(i+1): \(found?.reading.fullDescription ?? "no hit") vs \(wanted?.fullDescription ?? "?"), \(radar.first?.agreements ?? 0) agreeing")
             traced += result.bands.filter { $0.region != nil }.count
             total += result.bands.count
             print("Regions \(i+1) samples: \(result.bands.map { $0.region?.sampleCount ?? 0 })")
@@ -68,6 +83,7 @@ struct PhotoBenchmark {
             print("Photo \(i+1) \(colors == expected ? "matched" : "review") \(details)")
         }
         #if MANUAL_REGIONS
+        print("Hover comparison, fixed tip: \(radarExact)/\(read) exact, \(radarMiss) no hit")
         print("2D sample coverage \(traced)/\(total) detected bands")
         #endif
         let median = times.isEmpty ? 0 : times.sorted()[times.count / 2]

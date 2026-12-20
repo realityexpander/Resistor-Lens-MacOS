@@ -65,6 +65,13 @@ struct HoverDetectorTests {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
 
+    // Optimized Swift strips precondition messages. Record each failure with
+    // its source line before stopping the runner.
+    private static func verify(_ ok: Bool, _ message: String = "", line: Int = #line) {
+        if !ok { print("FAIL HoverDetectorTests.swift:\(line) \(message)") }
+        precondition(ok)
+    }
+
     private static func testLookAhead(_ result: HoverReading) {
         let other = HoverReading(bands: five.map { BandEstimate(color: $0, confidencePercent: 80) })!
         func candidate(_ length: Double, _ angle: Double, _ rank: Double, _ reading: HoverReading) -> RadarMatch {
@@ -75,21 +82,21 @@ struct HoverDetectorTests {
         let better = candidate(112, .pi / 2, 94, other)
         let beyond = candidate(121, .pi, 99, result)
         let order = RadarMatch.schedule([beyond, early, better], radius: 140)
-        precondition(order.count == 3 && order[0].result.colors == five && order[0].confirmationRadius == 120)
-        precondition(order[1].axis.angle == 0 && order[2].confirmationRadius == 140)
-        precondition(order[1].arrival(speed: 30) >= order[0].arrival(speed: 30))
-        precondition(abs(order[0].arrival(speed: 30) - 4.025) < 0.0001)
+        verify(order.count == 3 && order[0].result.colors == five && order[0].confirmationRadius == 120)
+        verify(order[1].axis.angle == 0 && order[2].confirmationRadius == 140)
+        verify(order[1].arrival(speed: 30) >= order[0].arrival(speed: 30))
+        verify(abs(order[0].arrival(speed: 30) - 4.025) < 0.0001)
         let capped = RadarMatch.schedule([early, better, beyond], radius: 105)
-        precondition(capped.count == 1 && capped[0].confirmationRadius == 105)
+        verify(capped.count == 1 && capped[0].confirmationRadius == 105)
         let stable = [-0.03, 0, 0.03].map { candidate(110, $0, 83, other) }
         let group = RadarMatch.schedule([early] + stable, radius: 150)
-        precondition(group.count == 1 && group[0].agreements == 3 && group[0].result.colors == five)
-        precondition(group[0].result.confidence == 80, "Agreement must never inflate confidence")
+        verify(group.count == 1 && group[0].agreements == 3 && group[0].result.colors == five)
+        verify(group[0].result.confidence == 80, "Agreement must never inflate confidence")
         let isolated = RadarMatch.schedule([early, candidate(110, .pi, 83, other)], radius: 150)
-        precondition(isolated.first?.result.colors == four)
+        verify(isolated.first?.result.colors == four)
         let split = RadarMatch.schedule([early, candidate(115, .pi, 90, result)], radius: 150)
-        precondition(split.count == 2 && split.allSatisfy { $0.agreements == 1 })
-        precondition(RadarMatch.schedule([], radius: 150).isEmpty)
+        verify(split.count == 2 && split.allSatisfy { $0.agreements == 1 })
+        verify(RadarMatch.schedule([], radius: 150).isEmpty)
         print("PASS fixed 20% window, stable over isolated, no chaining, radius cap, distinct Space stops and timing")
     }
 
@@ -100,9 +107,9 @@ struct HoverDetectorTests {
                 BandEstimate(color: $0, confidencePercent: $1)
             })
         }
-        precondition(scored(59) == nil && scored(60) == nil)
-        precondition(scored(61)?.confidence == 60.25)
-        precondition(HoverReading(bands: Array(repeating: BandEstimate(color: .gold, confidencePercent: 95),
+        verify(scored(59) == nil && scored(60) == nil)
+        verify(scored(61)?.confidence == 60.25)
+        verify(HoverReading(bands: Array(repeating: BandEstimate(color: .gold, confidencePercent: 95),
                                               count: 4)) == nil)
         print("PASS strict hover cutoff and invalid codes")
 
@@ -119,62 +126,82 @@ struct HoverDetectorTests {
         let dim = fixture(shadedBands, ink: [.yellow: [185,174,50,255], .orange: [182,102,43,255],
                                               .gold: [170,130,46,255]])
         let dimResult = scan(dim)
-        precondition(dimResult?.colors == shadedBands, "Shaded inks: \(String(describing: dimResult?.colors))")
-        precondition(scan(fixture(four, ink: [.violet: [135,171,198,255]])) == nil)
+        verify(dimResult?.colors == shadedBands, "Shaded inks: \(String(describing: dimResult?.colors))")
+        verify(scan(fixture(four, ink: [.violet: [135,171,198,255]])) == nil)
         print("PASS full hover scan distinguishes shaded yellow, orange, gold and missing paint")
 
         let horizontal = fixture(four)
-        for level in 0...2 {
-            precondition(scan(horizontal, level)?.reading.ohms == 4_700)
+        var orientationFailures = 0
+        func expect(_ result: HoverReading?, _ expected: [BandColor], _ name: String) {
+            let actual = result?.colors.map(\.rawValue) ?? []
+            if result?.colors != expected || result?.reading != ResistorDecoder.decode(expected) {
+                print("FAIL \(name) expected \(expected.map(\.rawValue)) got \(actual) score \(result?.confidence ?? 0)")
+                orientationFailures += 1
+            }
         }
-        precondition(scan(fixture(Array(four.reversed())))?.colors == four)
-        precondition(scan(fixture(five, degrees: 90), at: CGPoint(x: 140, y: 28))?.reading.ohms == 10_000)
+        for level in 0...2 { expect(scan(horizontal, level), four, "horizontal level \(level)") }
+        expect(scan(fixture(Array(four.reversed()))), four, "reversed")
+        expect(scan(fixture(five, degrees: 90), at: CGPoint(x: 140, y: 28)), five, "vertical")
         let angled = scan(fixture(six, degrees: 30), at: CGPoint(x: 43, y: 84))
-        precondition(angled?.reading.ohms == 470_000 && angled?.reading.ppmPerKelvin == 50)
-        print("PASS 4/5/6 bands, all sensitivities, reverse, vertical and diagonal")
+        expect(angled, six, "diagonal")
+        if orientationFailures > 0 {
+            for (pattern, angle) in [(four, 0.0), (five, 90.0), (six, 30.0)] {
+                let frame = fixture(pattern, degrees: angle)
+                for i in [84.0, 90.0] {
+                    let x = i * cos(angle * .pi / 180), y = i * sin(angle * .pi / 180)
+                    let measurement = ColorBandDetector.detect(image: frame,
+                        pixelStart: CGPoint(x: 140 - x, y: 140 - y), pixelEnd: CGPoint(x: 140 + x, y: 140 + y))
+                    let labels = measurement.bands.map { "\($0.color.rawValue) \($0.confidencePercent)%" }
+                    print("Direct scan \(angle)° half width \(i): \(labels)")
+                }
+            }
+        } else {
+            print("PASS 4/5/6 bands, all sensitivities, reverse, vertical and diagonal")
+        }
+        defer { verify(orientationFailures == 0) }
 
-        precondition(scan(fixture([])) == nil)
-        precondition(scan(fixture(Array(four.prefix(3)))) == nil)
-        precondition(scan(fixture(six + [.brown])) == nil)
-        precondition(scan(fixture(four, thin: true)) == nil)
-        precondition(scan(horizontal, at: CGPoint(x: 5, y: 5)) == nil)
+        verify(scan(fixture([])) == nil)
+        verify(scan(fixture(Array(four.prefix(3)))) == nil)
+        verify(scan(fixture(six + [.brown])) == nil)
+        verify(scan(fixture(four, thin: true)) == nil)
+        verify(scan(horizontal, at: CGPoint(x: 5, y: 5)) == nil)
         print("PASS blank, incomplete, excess, thin and distant patterns stay hidden")
 
         let hits = matches(horizontal, at: left)
-        precondition(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
+        verify(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
         let hit = hits[0]
-        precondition(hit.result.measuredBands == 4 && hit.agreements >= 3, "Expected 2D consensus")
+        verify(hit.result.measuredBands == 4 && hit.agreements >= 3, "Expected 2D consensus")
         let native = HoverDetector.matches(image: horizontal, cursor: CGPoint(x: 14, y: 70), sensitivity: 1,
                                            radius: 125, threshold: 60, pixelScale: 2)
-        precondition(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
-        precondition(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
+        verify(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
+        verify(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
         let washed = fixture(four, washedCenter: true)
         let manual = ColorBandDetector.detect(image: washed, pixelStart: CGPoint(x: 50, y: 140),
                                               pixelEnd: CGPoint(x: 230, y: 140))
         let recovered = scan(washed)
-        precondition(recovered?.colors == four && recovered?.colors == manual.bands.map(\.color))
-        precondition(recovered?.measuredBands == 4)
+        verify(recovered?.colors == four && recovered?.colors == manual.bands.map(\.color))
+        verify(recovered?.measuredBands == 4)
         print("PASS manual and hover 2D measurements, neighboring-ray consensus, obscured stripe and Retina geometry")
         testLookAhead(hit.result)
         var sweep = RadarSweep(start: 1)
         let spin = 2 * Double.pi
-        precondition(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
+        verify(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
         sweep.pause(on: hit, at: left)
-        precondition(sweep.hold?.point == left)
-        precondition(sweep.angle(at: 10, spin: spin) == hit.angle)
-        precondition(sweep.angle(at: 600, spin: spin) == hit.angle)
+        verify(sweep.hold?.point == left)
+        verify(sweep.angle(at: 10, spin: spin) == hit.angle)
+        verify(sweep.angle(at: 600, spin: spin) == hit.angle)
         sweep.resume(at: 600)
-        precondition(sweep.hold == nil && sweep.angle(at: 600, spin: spin) == hit.angle)
-        precondition(abs(sweep.angle(at: 600.25, spin: spin) - hit.angle - .pi / 2) < 0.0001)
+        verify(sweep.hold == nil && sweep.angle(at: 600, spin: spin) == hit.angle)
+        verify(abs(sweep.angle(at: 600.25, spin: spin) - hit.angle - .pi / 2) < 0.0001)
         print("PASS cursor freezes on a match and resumes from the same angle after a long pause")
-        precondition(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
-        precondition(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
-        precondition(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
-        precondition(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
-        precondition(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
+        verify(abs(hit.length - 224) < 3 && abs(hit.halfWidth - 27) < 4, "Barrel geometry")
+        verify(scan(horizontal, at: CGPoint(x: 252, y: 140))?.colors == four, "Reverse endpoint")
+        verify(matches(horizontal, at: center).isEmpty, "Center is not an endpoint")
+        verify(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
+        verify(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
         let arrival = hit.arrival(speed: 30)
-        precondition(hit.confirmationRadius == 250)
-        precondition(abs(arrival - (250.0 / 30 + 0.025)) < 0.0001)
+        verify(hit.confirmationRadius == 250)
+        verify(abs(arrival - (250.0 / 30 + 0.025)) < 0.0001)
         let display = CGRect(x: -1280, y: -80, width: 1280, height: 800)
         for x: CGFloat in [-1279, -640, -1] {
             for y: CGFloat in [-79, 320, 719] {
@@ -183,60 +210,60 @@ struct HoverDetectorTests {
                     let axis = RadarAxis(angle: Double(degrees) * .pi / 180, length: 224, halfWidth: 27, offset: .zero)
                     let sample = RadarMatch(result: hit.result, axis: axis, rank: 1)
                     let frame = sample.placement(at: p, size: CGSize(width: 300, height: 160), in: display)!
-                    precondition(display.contains(frame))
-                    precondition(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
+                    verify(display.contains(frame))
+                    verify(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
                 }
             }
         }
         print("PASS endpoint-only radar, radius, deduplication, timing, geometry, 216 card positions")
-        precondition(HoverDetector.offsets(jitter: 0) == [.zero])
+        verify(HoverDetector.offsets(jitter: 0) == [.zero])
         for _ in 0..<10 {
             let points = HoverDetector.offsets(jitter: 15)
-            precondition(points.first == .zero && points.count == 17)
-            precondition(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
+            verify(points.first == .zero && points.count == 17)
+            verify(points.allSatisfy { hypot($0.x, $0.y) <= 15.0001 })
         }
         let displaced = CGPoint(x: 28, y: 155)
-        precondition(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
+        verify(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
         let started = ProcessInfo.processInfo.systemUptime
         let corrected = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 250, threshold: 60, jitter: 15)
-        precondition(corrected.count == 1 && corrected[0].result.colors == four, "Recover 15 px offset")
+        verify(corrected.count == 1 && corrected[0].result.colors == four, "Recover 15 px offset")
         let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1_000
         print("Hover benchmark: \(Int(milliseconds.rounded())) ms for 250 px radius, 15 px jitter, balanced")
         let aligned = corrected[0]
-        precondition(aligned.offset.y < -9 && aligned.distance <= 250)
+        verify(aligned.offset.y < -9 && aligned.distance <= 250)
         let correctedEnd = CGPoint(x: displaced.x + aligned.offset.x + cos(aligned.angle) * aligned.length,
                                    y: displaced.y - aligned.offset.y - sin(aligned.angle) * aligned.length)
-        precondition(aligned.protectedArea(at: displaced).contains(correctedEnd))
+        verify(aligned.protectedArea(at: displaced).contains(correctedEnd))
         let tooSmall = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 150, threshold: 60, jitter: 15)
-        precondition(tooSmall.isEmpty, "Jitter must not exceed the selected radius")
+        verify(tooSmall.isEmpty, "Jitter must not exceed the selected radius")
         print("PASS bounded jitter, recovery at 15 px, deduplication, protected geometry and radius limit")
         let double = fixture(four, lower: five)
-        precondition(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
-        precondition(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
+        verify(matches(double, at: left).isEmpty, "Ignore parallel resistors off the cursor axis")
+        verify(scan(double, at: CGPoint(x: 28, y: 100))?.colors == four)
         let crop = CapturedResistorCrop(image: double, scanStartX: 0.2, scanEndX: 0.8)
         let upper = ScanLine(start: CGPoint(x: 56, y: 100), end: CGPoint(x: 224, y: 100))
         let lower = ScanLine(start: CGPoint(x: 56, y: 180), end: CGPoint(x: 224, y: 180))
-        precondition(crop.detect(upper).bands.map(\.color) == four)
-        precondition(crop.detect(lower).bands.map(\.color) == five)
-        precondition(crop.detect(lower.reversed).bands.map(\.color) == Array(five.reversed()))
-        precondition(crop.detect(ScanLine(start: .zero, end: CGPoint(x: 10, y: 0))).bands.isEmpty)
+        verify(crop.detect(upper).bands.map(\.color) == four)
+        verify(crop.detect(lower).bands.map(\.color) == five)
+        verify(crop.detect(lower.reversed).bands.map(\.color) == Array(five.reversed()))
+        verify(crop.detect(ScanLine(start: .zero, end: CGPoint(x: 10, y: 0))).bands.isEmpty)
         let screen = CGRect(x: -140, y: 50, width: 140, height: 140)
         let rotated = ResistorCrop.make(image: double, screenFrame: screen,
                                          from: CGPoint(x: -112, y: 140), to: CGPoint(x: -28, y: 140))!
-        precondition(rotated.detect(rotated.originalLine).bands.map(\.color) == four)
+        verify(rotated.detect(rotated.originalLine).bands.map(\.color) == four)
         print("PASS editable endpoints, reversed pixels, short lines and nonzero Retina screen origin")
         let map = MagnifierTransform(imageSize: crop.pixelSize, viewport: CGSize(width: 340, height: 150),
                                       zoom: 2, pan: CGSize(width: 12, height: -6))
         let pixel = CGPoint(x: 152, y: 100)
         let rgb = crop.sample(at: map.pixel(map.position(pixel)))!
-        precondition(ColorBandDetector.nearestColor(to: rgb) == .red)
-        precondition(rgb.hex == "#D22326")
-        precondition(crop.sample(at: CGPoint(x: -1, y: 100)) == nil)
+        verify(ColorBandDetector.nearestColor(to: rgb) == .red)
+        verify(rgb.hex == "#D22326")
+        verify(crop.sample(at: CGPoint(x: -1, y: 100)) == nil)
         let read = crop.detect(upper)
-        precondition(read.bands[2].sample?.hex == rgb.hex)
-        precondition(read.bands[2].fraction?.contains(upper.fraction(at: pixel)!) == true)
+        verify(read.bands[2].sample?.hex == rgb.hex)
+        verify(read.bands[2].fraction?.contains(upper.fraction(at: pixel)!) == true)
         print("PASS cached scan pixels, zoom and pan, color name, hex, band sample and location")
 
         let domain = "RadarTests." + UUID().uuidString
@@ -244,11 +271,11 @@ struct HoverDetectorTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         let settings = AppSettings(defaults: defaults)
         _ = NSApplication.shared
-        precondition(settings.showDetections)
+        verify(settings.showDetections)
         settings.showDetections = false
-        precondition(!AppSettings(defaults: defaults).showDetections)
+        verify(!AppSettings(defaults: defaults).showDetections)
         settings.showDetections = true
-        precondition(AppSettings(defaults: defaults).showDetections)
+        verify(AppSettings(defaults: defaults).showDetections)
         print("PASS Show Detections defaults on and remembers both off and on")
         ManualRegionTests.run(settings: settings)
         SpecularTests.run(settings: settings)
@@ -256,12 +283,12 @@ struct HoverDetectorTests {
                         ambiguous: fixture([.brown, .black, .red, .brown]))
         let panel = SettingsView(settings: settings, registerShortcut: { _, _ in nil },
                                  recordingChanged: { _ in }).makePanel()
-        precondition(panel.styleMask.contains(.resizable))
-        precondition(panel.contentMinSize.height < 730 && panel.contentMaxSize.height > 900)
+        verify(panel.styleMask.contains(.resizable))
+        verify(panel.contentMinSize.height < 730 && panel.contentMaxSize.height > 900)
         for height: CGFloat in [450, 650] {
             panel.setContentSize(NSSize(width: 620, height: height))
             panel.contentView?.layoutSubtreeIfNeeded()
-            precondition(panel.contentView?.bounds.size == NSSize(width: 620, height: height))
+            verify(panel.contentView?.bounds.size == NSSize(width: 620, height: height))
         }
         panel.close()
         print("PASS Settings panel allows taller layouts and resizes its content vertically")
@@ -270,54 +297,54 @@ struct HoverDetectorTests {
             let keys = GlobalHotKey { _ in }
             let other = GlobalHotKey { _ in }
             for modifiers in [false, true] {
-                precondition(keys.enableSpace(true, holdingModifiers: modifiers))
+                verify(keys.enableSpace(true, holdingModifiers: modifiers))
                 keys.enableSpace(false)
-                precondition(other.enableSpace(true, holdingModifiers: modifiers))
+                verify(other.enableSpace(true, holdingModifiers: modifiers))
                 other.suspend()
             }
             print("PASS temporary Space registration and release in normal and modifier-hold modes")
         }
-        precondition(settings.radarJitter == 15)
+        verify(settings.radarJitter == 15)
         settings.radarJitter = 0
-        precondition(AppSettings(defaults: defaults).radarJitter == 0)
+        verify(AppSettings(defaults: defaults).radarJitter == 0)
         let state = ResultState(detection: read, crop: crop, speechSettings: settings)
         state.remeasure(upper)
-        precondition(state.reading?.ohms == 4700)
+        verify(state.reading?.ohms == 4700)
         ColorInspectionTests.run(state: state, crop: crop, samplePoint: pixel)
-        precondition(state.bandRole(at: pixel) == .multiplier)
+        verify(state.bandRole(at: pixel) == .multiplier)
         state.setColor(.green, at: 2)
-        precondition(state.entries[2].sample?.hex == rgb.hex && state.currentColors[2] == .green)
+        verify(state.entries[2].sample?.hex == rgb.hex && state.currentColors[2] == .green)
         let editedColors = state.currentColors
         state.reverse()
-        precondition(state.scanLine == upper.reversed && state.currentColors == Array(editedColors.reversed()))
-        precondition(state.entries[1].manuallyEdited)
-        precondition(state.entries[1].sample?.hex == rgb.hex && state.bandRole(at: pixel) == .digit(2))
+        verify(state.scanLine == upper.reversed && state.currentColors == Array(editedColors.reversed()))
+        verify(state.entries[1].manuallyEdited)
+        verify(state.entries[1].sample?.hex == rgb.hex && state.bandRole(at: pixel) == .digit(2))
         state.reverse()
-        precondition(state.scanLine == upper && state.currentColors == editedColors)
+        verify(state.scanLine == upper && state.currentColors == editedColors)
         print("PASS flipping twice restores endpoints, band order, samples and manual corrections")
         state.preview(lower)
         for _ in 0..<100 {
             if state.scanLine == lower { break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        precondition(state.bandCount == 5 && state.reading?.ohms == 10_000, "Preview before release")
+        verify(state.bandCount == 5 && state.reading?.ohms == 10_000, "Preview before release")
         state.cancelPreview()
-        precondition(state.scanLine == upper && state.currentColors[2] == .green)
+        verify(state.scanLine == upper && state.currentColors[2] == .green)
         state.preview(lower)
         state.remeasure(upper.reversed)
         try? await Task.sleep(nanoseconds: 60_000_000)
-        precondition(state.currentColors == Array(four.reversed()), "Cancelled preview overwrote release")
+        verify(state.currentColors == Array(four.reversed()), "Cancelled preview overwrote release")
         print("PASS live drag, cancel and final commit, manual swatch preservation, reversed band roles")
         let cursor = ResistorPointer.manual
-        precondition(cursor.hotSpot == CGPoint(x: 7, y: 7))
+        verify(cursor.hotSpot == CGPoint(x: 7, y: 7))
         let area = CGRect(x: 0, y: 0, width: 800, height: 600)
         for x: CGFloat in [0, 400, 799] {
             for y: CGFloat in [0, 300, 599] {
                 let point = CGPoint(x: x, y: y)
                 let badge = SelectionOverlay.startBadge(at: point, in: area)
-                precondition(area.contains(badge) && !badge.contains(point))
+                verify(area.contains(badge) && !badge.contains(point))
                 let rect = SelectionOverlay.pointerRect(at: point)
-                precondition(rect.minX + cursor.hotSpot.x == x && rect.maxY - cursor.hotSpot.y == y)
+                verify(rect.minX + cursor.hotSpot.x == x && rect.maxY - cursor.hotSpot.y == y)
             }
         }
         print("PASS numbered start badge stays on screen and pointer hotspot follows the selected pixel")
@@ -335,7 +362,7 @@ struct HoverDetectorTests {
                 if sample.r > 180 && sample.g > 130 && sample.b < 80 { yellow += 1 }
             }
         }
-        precondition(yellow > 10, "The 45-degree yellow resistor must extend down and right")
+        verify(yellow > 10, "The 45-degree yellow resistor must extend down and right")
         print("PASS manual resistor cursor image and upper-left hotspot")
     }
 }

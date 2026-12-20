@@ -51,5 +51,5 @@ if git cat-file -e "$baseline^{commit}" 2>/dev/null; then
   swiftc -O -framework AppKit "$work/ResistorCode.swift" "$work/ColorBandDetector.swift" "$work/BandSurface.swift" Tests/PhotoBenchmark.swift -o "$work/old"
   "$work/old" "$work" v20
 fi
-swiftc -O -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift ResistorLens/ManualBandRegions.swift -D MANUAL_REGIONS Tests/PhotoBenchmark.swift -o "$work/new"
+swiftc -O -framework AppKit ResistorLens/ResistorCode.swift ResistorLens/ColorBandDetector.swift ResistorLens/BandSurface.swift ResistorLens/ManualBandRegions.swift ResistorLens/HoverDetector.swift -D MANUAL_REGIONS Tests/PhotoBenchmark.swift -o "$work/new"
 "$work/new" "$work" current
