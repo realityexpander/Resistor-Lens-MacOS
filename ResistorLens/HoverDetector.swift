@@ -6,15 +6,23 @@ struct HoverReading {
     let colors: [BandColor]
     let confidence: Double
     let weakestBand: Int
+    let measuredBands: Int
+    let adjustments: Int
 
     /// Compare the unrounded mean. Equality never qualifies.
     init?(bands: [BandEstimate], threshold: Int = 60) {
-        guard let result = ResistorDecoder.decode(bands.map(\.color)) else { return nil }
+        guard (4...6).contains(bands.count) else { return nil }
+        let entries = bands.map { BandEntry($0) }[...]
+        let direction = BandInterpretation.preferredDirection(entries)
+        let fit = BandInterpretation(entries, direction: direction)
+        guard let result = fit.reading else { return nil }
         let scores = bands.map(\.confidencePercent)
         let mean = Double(scores.reduce(0, +)) / Double(scores.count)
         guard mean > Double(threshold) else { return nil }
         reading = result
-        colors = bands.map(\.color)
+        colors = fit.bands.map(\.color)
+        measuredBands = bands.filter { $0.region != nil }.count
+        adjustments = fit.adjustments.count
         confidence = mean
         weakestBand = scores.min() ?? 0
     }
@@ -52,60 +60,112 @@ enum HoverDetector {
         return points
     }
 
-    /// Reuse one screen capture and one pixel buffer for the entire search.
-    static func matches(image: CGImage, cursor: CGPoint, sensitivity: Int,
-                        radius: Int, threshold: Int, jitter: Int = 0) -> [RadarMatch] {
-        guard let pixels = ImagePixels(image: image) else { return [] }
-        let level = min(2, max(0, sensitivity))
-        let contrast = [56.0, 42.0, 30.0][level]
-        var hits: [RadarMatch] = []
-        for offset in offsets(jitter: jitter) {
-            if Task.isCancelled { return [] }
-            let origin = CGPoint(x: cursor.x + offset.x, y: cursor.y + offset.y)
-            guard origin.x >= 0, origin.y >= 0, origin.x < CGFloat(pixels.width),
-                  origin.y < CGFloat(pixels.height) else { continue }
-            scan(pixels, origin: origin, offset: offset, level: level, contrast: contrast,
-                 radius: radius, threshold: threshold, hits: &hits)
-        }
-        // Adjacent rays can cross the same barrel. Collapse them by location,
-        // never by decoded resistance (two components can have the same value).
-        var distinct: [RadarMatch] = []
-        for hit in hits.sorted(by: { $0.fit > $1.fit }) {
-            if !distinct.contains(where: { $0.overlaps(hit) }) { distinct.append(hit) }
-        }
-        return distinct
+    // The inexpensive sweep only locates likely barrels. It never assigns
+    // colors, a band count or an electrical value to the final result.
+    private struct Proposal {
+        let axis: RadarAxis
+        let start: CGPoint   // native pixels, at the outer edges of the ink
+        let end: CGPoint
+        let quality: Double
     }
 
-    private static func scan(_ pixels: ImagePixels, origin: CGPoint, offset: CGPoint,
-                             level: Int, contrast: Double, radius: Int, threshold: Int,
-                             hits: inout [RadarMatch]) {
-        // The opposite edge can be farther from a shifted probe. The accepted
-        // endpoint is still constrained by the original pointer-centered disk.
-        let reach = radius + Int(ceil(hypot(offset.x, offset.y)))
-        for degrees in stride(from: 0, to: 360, by: [3, 2, 1][level]) {
-            if Task.isCancelled { return }
-            let angle = Double(degrees) * .pi / 180
-            let probe = Probe(pixels: pixels, cursor: origin, angle: angle, radius: reach)
-            guard probe.samples.count >= 32 else { continue }
-            for body in bodyColors(in: probe.samples) {
-                let stripes = findStripes(in: probe.samples, body: body, contrast: contrast)
-                guard stripes.count >= 4 else { continue }
-                for first in 0...(stripes.count - 4) {
-                    for count in 4...min(6, stripes.count - first) {
-                        let before = first > 0 ? stripes[first - 1] : nil
-                        let after = first + count < stripes.count ? stripes[first + count] : nil
-                        if var hit = assess(Array(stripes[first..<(first + count)]),
-                                            before: before, after: after, probe: probe,
-                                            body: body, contrast: contrast, angle: angle,
-                                            radius: reach, threshold: threshold) {
-                            hit.offset = offset
-                            guard hit.distance <= Double(radius) else { continue }
-                            hits.append(hit)
-                        }
+    /// One snapshot per dwell. Radar distances use display coordinates, while
+    /// the shared detector sees the original full-resolution screenshot.
+    static func matches(image: CGImage, cursor: CGPoint, sensitivity: Int,
+                        radius: Int, threshold: Int, jitter: Int = 0,
+                        pixelScale: Double = 1) -> [RadarMatch] {
+        guard pixelScale.isFinite, pixelScale > 0, let pixels = ImagePixels(image: image) else { return [] }
+        let level = min(2, max(0, sensitivity))
+        let contrast = [56.0, 42.0, 30.0][level]
+        func probe(_ offset: CGPoint, _ angle: Double) -> [Proposal] {
+            let origin = CGPoint(x: cursor.x + offset.x, y: cursor.y + offset.y)
+            guard origin.x >= 0, origin.y >= 0, origin.x * pixelScale < Double(pixels.width),
+                  origin.y * pixelScale < Double(pixels.height) else { return [] }
+            let reach = radius + Int(ceil(hypot(offset.x, offset.y)))
+            let ray = Probe(pixels: pixels, cursor: origin, angle: angle, radius: reach, scale: pixelScale)
+            return locate(ray, angle: angle, offset: offset, contrast: contrast, reach: reach)
+                .filter { $0.axis.distance <= Double(radius) }
+        }
+        var proposals: [Proposal] = []
+        for offset in offsets(jitter: jitter) {
+            for degrees in stride(from: 0, to: 360, by: [3, 2, 1][level]) {
+                if Task.isCancelled { return [] }
+                proposals += probe(offset, Double(degrees) * .pi / 180)
+            }
+        }
+
+        // Do not run a full 2D fit on thousands of rays, or count the same
+        // pixels multiple times when body estimates or jitter offsets coincide.
+        var groups: [[Proposal]] = []
+        for proposal in proposals.sorted(by: { $0.quality > $1.quality }) {
+            if Task.isCancelled { return [] }
+            if let i = groups.firstIndex(where: { $0[0].axis.overlaps(proposal.axis) }) {
+                if groups[i].count < 5 && !groups[i].contains(where: { $0.axis.sameLine(as: proposal.axis) }) {
+                    groups[i].append(proposal)
+                }
+            } else if groups.count < 8 {
+                groups.append([proposal])
+            }
+        }
+        var hits: [RadarMatch] = []
+        for var group in groups {
+            let seed = group[0].axis
+            // At coarse angular resolution (or zero jitter) a narrow barrel
+            // may only intersect one ray. Verify the neighboring rays too.
+            if group.count < 3 {
+                let step = atan2(2.5, seed.length)
+                for angle in [seed.angle - step, seed.angle + step] {
+                    if Task.isCancelled { return [] }
+                    let nearby = probe(seed.offset, angle).filter { seed.overlaps($0.axis) }
+                    if let extra = nearby.max(by: { $0.quality < $1.quality }),
+                       !group.contains(where: { $0.axis.sameLine(as: extra.axis) }) {
+                        group.append(extra)
+                    }
+                }
+            }
+            for candidate in group {
+                if Task.isCancelled { return [] }
+                let detection = ColorBandDetector.detect(pixels: pixels, pixelStart: candidate.start,
+                                                         pixelEnd: candidate.end)
+                let bands = detection.bands
+                guard let first = bands.first?.fraction, let last = bands.last?.fraction,
+                      first.lowerBound < 0.14, last.upperBound > 0.86,
+                      Set(bands.map(\.color)).count > 1,
+                      let reading = HoverReading(bands: bands, threshold: threshold) else { continue }
+                // Keep reliability separate from the reported confidence.
+                let coverage = Double(reading.measuredBands) / Double(bands.count)
+                let quality = 0.9 * reading.confidence + 0.1 * Double(reading.weakestBand)
+                            + 5 * coverage - 8 * Double(reading.adjustments)
+                hits.append(RadarMatch(result: reading, axis: candidate.axis, rank: quality + candidate.quality))
+            }
+        }
+        guard !Task.isCancelled else { return [] }
+        return RadarMatch.schedule(hits, radius: Double(radius))
+    }
+
+    private static func locate(_ probe: Probe, angle: Double, offset: CGPoint,
+                               contrast: Double, reach: Int) -> [Proposal] {
+        guard probe.samples.count >= 32 else { return [] }
+        var candidates: [Proposal] = []
+        for body in bodyColors(in: probe.samples) {
+            let stripes = findStripes(in: probe.samples, body: body, contrast: contrast)
+            // A faint or obscured stripe may be visible on parallel rows.
+            // The shared detector must still find a complete 4/5/6-band code.
+            guard stripes.count >= 3 else { continue }
+            for first in 0...(stripes.count - 3) {
+                for count in 3...min(6, stripes.count - first) {
+                    let before = first > 0 ? stripes[first - 1] : nil
+                    let after = first + count < stripes.count ? stripes[first + count] : nil
+                    if let candidate = assess(Array(stripes[first..<(first + count)]),
+                                              before: before, after: after, probe: probe,
+                                              body: body, contrast: contrast, angle: angle,
+                                              radius: reach, offset: offset) {
+                        candidates.append(candidate)
                     }
                 }
             }
         }
+        return candidates
     }
 
     /// Ray from the lead. A short margin behind the tip lets the user
@@ -117,8 +177,10 @@ enum HoverDetector {
         let start: CGPoint
         let dx: Double
         let dy: Double
+        let scale: Double
 
-        init(pixels: ImagePixels, cursor: CGPoint, angle: Double, radius: Int) {
+        init(pixels: ImagePixels, cursor: CGPoint, angle: Double, radius: Int, scale: Double) {
+            self.scale = scale
             self.pixels = pixels
             let xStep = cos(angle), yStep = sin(angle)
             dx = xStep
@@ -127,8 +189,8 @@ enum HoverDetector {
             var row: [RGB] = []
             var first = 0
             for i in -min(60, radius / 3)...(radius + 18) {
-                let x = Int((origin.x + Double(i) * xStep).rounded())
-                let y = Int((origin.y + Double(i) * yStep).rounded())
+                let x = Int(((origin.x + Double(i) * xStep) * scale).rounded())
+                let y = Int(((origin.y + Double(i) * yStep) * scale).rounded())
                 guard (0..<pixels.width).contains(x), (0..<pixels.height).contains(y) else { continue }
                 if row.isEmpty { first = i }
                 row.append(pixels.color(x: x, y: y))
@@ -138,9 +200,14 @@ enum HoverDetector {
             start = CGPoint(x: origin.x + Double(first) * xStep, y: origin.y + Double(first) * yStep)
         }
 
+        func point(_ index: Int, across distance: Double = 0) -> CGPoint {
+            CGPoint(x: (start.x + Double(index) * dx - distance * dy) * scale,
+                    y: (start.y + Double(index) * dy + distance * dx) * scale)
+        }
+
         func neighbor(at index: Int, across distance: Double) -> RGB? {
-            let x = Int((start.x + Double(index) * dx - distance * dy).rounded())
-            let y = Int((start.y + Double(index) * dy + distance * dx).rounded())
+            let p = point(index, across: distance)
+            let x = Int(p.x.rounded()), y = Int(p.y.rounded())
             guard (0..<pixels.width).contains(x), (0..<pixels.height).contains(y) else { return nil }
             return pixels.color(x: x, y: y)
         }
@@ -179,7 +246,7 @@ enum HoverDetector {
 
     private static func assess(_ stripes: [Stripe], before: Stripe?, after: Stripe?,
                                probe: Probe, body: RGB, contrast: Double, angle: Double,
-                               radius: Int, threshold: Int) -> RadarMatch? {
+                               radius: Int, offset: CGPoint) -> Proposal? {
         let first = stripes[0].center
         let last = stripes[stripes.count - 1].center
         let span = Double(last - first)
@@ -210,7 +277,6 @@ enum HoverDetector {
                 return nearby.difference(center) < 65 && nearby.difference(body) > contrast * 0.75
             }) { return nil }
         }
-        var bands: [BandEstimate] = []
         var halfWidths: [Double] = []
         var errors: [Double] = []
         for stripe in stripes {
@@ -238,12 +304,7 @@ enum HoverDetector {
             let plus = extent(1), minus = extent(-1)
             halfWidths.append((plus + minus) / 2)
             errors.append(abs(plus - minus) / (plus + minus))
-            let size = Int((360 * Double(stripe.width) / span).rounded())
-            guard let band = ColorBandDetector.estimate(strip: core, body: body,
-                                                       normalizedWidth: size) else { return nil }
-            bands.append(band)
         }
-        guard Set(bands.map(\.color)).count > 1 else { return nil }
 
         // A single wide outlier often consists of two bands merged by glare.
         // Two wider end bands are common on real resistors and are fine.
@@ -257,59 +318,31 @@ enum HoverDetector {
         while end < stop && probe.samples[end].difference(body) < contrast * 1.25 { end += 1 }
         let length = Double(end - probe.cursorIndex)
         guard length <= Double(radius) else { return nil }
-        // Only inspect the surfaces of geometrically verified hits. Keep
-        // the original ray, bounds, confidence gate and reading order.
-        if bands.contains(where: { [.yellow, .gold, .white, .silver, .gray].contains($0.color) }) {
-            let lo = stripes[0].range.lowerBound
-            let hi = stripes[stripes.count - 1].range.upperBound - 1
-            func at(_ i: Int) -> CGPoint {
-                CGPoint(x: probe.start.x + Double(i) * probe.dx, y: probe.start.y + Double(i) * probe.dy)
-            }
-            if let surface = BandSurface(pixels: probe.pixels, start: at(lo), end: at(hi),
-                                         hoverRadius: (halfWidths.min() ?? 0) * 0.84) {
-                let scale = Double(hi - lo)
-                for i in bands.indices {
-                    let stripe = stripes[i].range
-                    let lower = Double(stripe.lowerBound - lo) / scale
-                    let upper = Double(stripe.upperBound - 1 - lo) / scale
-                    bands[i].fraction = lower...upper
-                }
-                bands = surface.refine(bands, lockGeometry: true)
-            }
-        }
-        // If both directions decode, prefer the wider gap before the tolerance band.
-        let toleranceGap = stripes.count == 4 ? 2 : 3
-        let otherGap = spacing.count - 1 - toleranceGap
-        if spacing[otherGap] > spacing[toleranceGap] { bands.reverse() }
-        guard let reading = HoverReading(bands: bands, threshold: threshold) ?? HoverReading(bands: Array(bands.reversed()), threshold: threshold) else {
-            return nil
-        }
-        let rank = reading.confidence + 10 * Double(stripes.count) - 5 * outlier - 45 * error
-        return RadarMatch(result: reading, angle: angle, length: length,
-                          halfWidth: max(width + 2, span * 0.14), rank: rank)
+        let axis = RadarAxis(angle: angle, length: length, halfWidth: max(width + 2, span * 0.14),
+                             offset: offset)
+        let quality = -5 * outlier - 45 * error - 0.18 * hypot(offset.x, offset.y)
+        let lo = max(0, stripes[0].range.lowerBound - 1)
+        let hi = min(probe.samples.count - 1, edge)
+        return Proposal(axis: axis, start: probe.point(lo), end: probe.point(hi), quality: quality)
     }
 }
 
-struct RadarMatch {
-    let result: HoverReading
+struct RadarAxis {
     let angle: Double  // clockwise from the positive x axis in image space
     let length: Double
     let halfWidth: Double
-    let rank: Double
-    var offset: CGPoint = .zero
+    let offset: CGPoint
 
-    // Prefer a well-centered scan. Break near ties in favor of the actual tip.
-    var fit: Double { rank - 0.18 * hypot(offset.x, offset.y) }
     var distance: Double {
         hypot(offset.x + cos(angle) * length, offset.y + sin(angle) * length)
     }
 
-    func overlaps(_ other: RadarMatch) -> Bool {
+    func overlaps(_ other: RadarAxis) -> Bool {
         let delta = abs(atan2(sin(angle - other.angle), cos(angle - other.angle)))
         guard delta < 0.55 else { return false }
         // Compare the physical midpoints along the normal to the mean axis.
         let normal = angle + atan2(sin(other.angle - angle), cos(other.angle - angle)) / 2
-        func lateral(_ m: RadarMatch) -> Double {
+        func lateral(_ m: RadarAxis) -> Double {
             let x = m.offset.x + cos(m.angle) * m.length / 2
             let y = m.offset.y + sin(m.angle) * m.length / 2
             return y * cos(normal) - x * sin(normal)
@@ -317,10 +350,70 @@ struct RadarMatch {
         return abs(lateral(self) - lateral(other)) < (halfWidth + other.halfWidth) * 0.8
     }
 
-    /// First time a clockwise turn starting at twelve can reach this end.
+    /// Moving the tip along the same axis does not provide new evidence.
+    /// Require a lateral change at the tip or near the far end of the part.
+    func sameLine(as other: RadarAxis) -> Bool {
+        let across = (other.offset.y - offset.y) * cos(angle) - (other.offset.x - offset.x) * sin(angle)
+        let far = across + sin(other.angle - angle) * min(length, other.length)
+        return max(abs(across), abs(far)) < 1.5
+    }
+}
+
+struct RadarMatch {
+    let result: HoverReading
+    let axis: RadarAxis
+    let rank: Double
+    var angle: Double { axis.angle }
+    var length: Double { axis.length }
+    var halfWidth: Double { axis.halfWidth }
+    var offset: CGPoint { axis.offset }
+    var distance: Double { axis.distance }
+    private(set) var confirmationRadius = 0.0
+    private(set) var agreements = 1
+
+    init(result: HoverReading, axis: RadarAxis, rank: Double) {
+        self.result = result
+        self.axis = axis
+        self.rank = rank
+    }
+
+    /// Plan each stop against the frozen capture. A window starts at the
+    /// nearest qualifying endpoint and never slides as stronger hits arrive.
+    /// Space resumes at the window edge with every other barrel still eligible.
+    static func schedule(_ hits: [RadarMatch], radius: Double) -> [RadarMatch] {
+        var remaining = hits.filter { $0.distance <= radius }.sorted { $0.distance < $1.distance }
+        var stops: [RadarMatch] = []
+        while let first = remaining.first {
+            let limit = min(radius, first.distance * 1.20)
+            let window = remaining.prefix { $0.distance <= limit }
+            var winner = first
+            var best = -Double.infinity
+            for hit in window {
+                let neighbors = window.filter { hit.axis.overlaps($0.axis) }
+                let agreeing = neighbors.filter { $0.result.colors == hit.result.colors }
+                let count = Double(agreeing.count)
+                let average = agreeing.reduce(0.0) { $0 + $1.rank } / count
+                // Corroboration has diminishing returns. Penalize disagreement
+                // at the same location, never a separate nearby component.
+                let support = 18 * (1 - 1 / count) - 8 * (1 - count / Double(neighbors.count))
+                let score = 0.6 * average + 0.4 * hit.rank + support
+                if score > best {
+                    best = score
+                    winner = hit
+                    winner.agreements = agreeing.count
+                }
+            }
+            winner.confirmationRadius = limit
+            stops.append(winner)
+            remaining.removeAll { winner.axis.overlaps($0.axis) }
+        }
+        return stops
+    }
+
+    /// Finish a full 25 ms search turn at the confirmation radius. The
+    /// overlay still outlines the actual winning resistor, not the window.
     func arrival(speed: Double) -> Double {
-        let phase = (angle / (2 * .pi) + 0.25).truncatingRemainder(dividingBy: 1)
-        return (ceil(distance * 40 / speed - phase) + phase) / 40
+        max(distance, confirmationRadius) / speed + 0.025
     }
 
     /// AppKit uses a bottom-left origin. Protect the full rotated body plus

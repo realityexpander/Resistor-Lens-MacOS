@@ -32,14 +32,13 @@ struct BandSurface {
     private let width: Int
     private let length: Double
 
-    init?(pixels: ImagePixels, start: CGPoint, end: CGPoint, hoverRadius: Double? = nil) {
+    init?(pixels: ImagePixels, start: CGPoint, end: CGPoint) {
         let dx = Double(end.x - start.x), dy = Double(end.y - start.y)
         let distance = hypot(dx, dy)
         guard distance.isFinite, distance >= 45 else { return nil }
-        let compact = hoverRadius != nil
-        let n = compact ? 100 : 180
-        let radius = min(hoverRadius ?? .infinity, distance * 0.18, Double(min(pixels.width, pixels.height)) * 0.44)
-        let half = min(compact ? 8 : 16, Int(radius))
+        let n = 180
+        let radius = min(distance * 0.18, Double(min(pixels.width, pixels.height)) * 0.44)
+        let half = min(16, Int(radius))
         guard half >= 5 else { return nil }
         var grid: [[RGB]] = []
         for j in -half...half {
@@ -415,49 +414,40 @@ struct BandSurface {
         return result
     }
 
-    func refine(_ initial: [BandEstimate], preferredCount: Int = 0, lockGeometry: Bool = false) -> [BandEstimate] {
+    func refine(_ initial: [BandEstimate], preferredCount: Int = 0) -> [BandEstimate] {
         var spans = initial.compactMap { span(for: $0) }
         var recovered: Span?
         var replaced = false
-        let body: RGB
-        if lockGeometry {
-            // Hover has already established the actual band boundaries and
-            // transverse support. Never move or extend that match.
-            guard spans.count == initial.count, (4...6).contains(spans.count) else { return initial }
-            let gaps = zip(spans, spans.dropFirst()).map { ($0.upperBound + $1.lowerBound) / 2 }
-            body = RGB.middle(gaps.map { rows[rows.count / 2][$0] })
-        } else {
-            let profile = (0..<width).map { x in RGB.middle(rows.map { $0[x] }) }
-            body = ceramic(profile)
-            var dense = regions(profile, body: body)
-            if (3...4).contains(dense.count) {
-                if let left = faintEnd(dense, left: true) {
-                    recovered = left
-                    dense.insert(left, at: 0)
-                } else if let right = faintEnd(dense, left: false) {
-                    recovered = right
-                    dense.append(right)
-                }
+        let profile = (0..<width).map { x in RGB.middle(rows.map { $0[x] }) }
+        let body = ceramic(profile)
+        var dense = regions(profile, body: body)
+        if (3...4).contains(dense.count) {
+            if let left = faintEnd(dense, left: true) {
+                recovered = left
+                dense.insert(left, at: 0)
+            } else if let right = faintEnd(dense, left: false) {
+                recovered = right
+                dense.append(right)
             }
-            let countOK = (4...6).contains(dense.count) && (preferredCount == 0 || preferredCount == dense.count)
-            if countOK {
-                let separation = zip(dense, dense.dropFirst()).map {
-                    ($1.lowerBound + $1.upperBound - $0.lowerBound - $0.upperBound) / 2
-                }
-                let continuous = separation.min()! >= 12 && separation.max()! <= 3 * separation.min()!
-                let fullSpan = dense[0].lowerBound < 34 && dense[dense.count - 1].upperBound >= width - 34
-                // Do not shorten an already valid code merely because its
-                // last two bands are dim or similar.
-                let colors = initial.map(\.color)
-                let valid = ResistorDecoder.decode(colors) != nil ||
-                            ResistorDecoder.decode(Array(colors.reversed())) != nil
-                if continuous && fullSpan && (dense.count >= spans.count || !valid) {
-                    replaced = dense.count != spans.count || recovered != nil || !valid
-                    if replaced { spans = dense }
-                }
-            }
-            if !replaced { recovered = nil }
         }
+        let countOK = (4...6).contains(dense.count) && (preferredCount == 0 || preferredCount == dense.count)
+        if countOK {
+            let separation = zip(dense, dense.dropFirst()).map {
+                ($1.lowerBound + $1.upperBound - $0.lowerBound - $0.upperBound) / 2
+            }
+            let continuous = separation.min()! >= 12 && separation.max()! <= 3 * separation.min()!
+            let fullSpan = dense[0].lowerBound < 34 && dense[dense.count - 1].upperBound >= width - 34
+            // Do not shorten an already valid code merely because its
+            // last two bands are dim or similar.
+            let colors = initial.map(\.color)
+            let valid = ResistorDecoder.decode(colors) != nil ||
+                        ResistorDecoder.decode(Array(colors.reversed())) != nil
+            if continuous && fullSpan && (dense.count >= spans.count || !valid) {
+                replaced = dense.count != spans.count || recovered != nil || !valid
+                if replaced { spans = dense }
+            }
+        }
+        if !replaced { recovered = nil }
 
         guard (4...6).contains(spans.count) else { return initial }
         let strips = spans.map { Strip(rows, $0) }

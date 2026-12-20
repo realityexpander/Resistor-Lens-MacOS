@@ -22,7 +22,8 @@ struct HoverDetectorTests {
 
     /// Top-down, opaque RGBA. Draw each image independently of the detector.
     private static func fixture(_ colors: [BandColor], degrees: Double = 0,
-                                lower: [BandColor]? = nil, thin: Bool = false) -> CGImage {
+                                lower: [BandColor]? = nil, thin: Bool = false,
+                                washedCenter: Bool = false, ink: [BandColor: [UInt8]] = [:]) -> CGImage {
         let side = 280
         let angle = degrees * .pi / 180
         let dx = cos(angle), dy = sin(angle)
@@ -38,7 +39,8 @@ struct HoverDetectorTests {
             default: positions = [-84, -36, 12, 84]
             }
             for i in bands.indices where abs(x - positions[i]) <= 5 {
-                return pigment(bands[i])
+                if washedCenter && i == 1 && abs(y) <= 1 { return ceramic }
+                return ink[bands[i]] ?? pigment(bands[i])
             }
             return ceramic
         }
@@ -63,6 +65,34 @@ struct HoverDetectorTests {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
 
+    private static func testLookAhead(_ result: HoverReading) {
+        let other = HoverReading(bands: five.map { BandEstimate(color: $0, confidencePercent: 80) })!
+        func candidate(_ length: Double, _ angle: Double, _ rank: Double, _ reading: HoverReading) -> RadarMatch {
+            let axis = RadarAxis(angle: angle, length: length, halfWidth: 13, offset: .zero)
+            return RadarMatch(result: reading, axis: axis, rank: rank)
+        }
+        let early = candidate(100, 0, 90, result)
+        let better = candidate(112, .pi / 2, 94, other)
+        let beyond = candidate(121, .pi, 99, result)
+        let order = RadarMatch.schedule([beyond, early, better], radius: 140)
+        precondition(order.count == 3 && order[0].result.colors == five && order[0].confirmationRadius == 120)
+        precondition(order[1].axis.angle == 0 && order[2].confirmationRadius == 140)
+        precondition(order[1].arrival(speed: 30) >= order[0].arrival(speed: 30))
+        precondition(abs(order[0].arrival(speed: 30) - 4.025) < 0.0001)
+        let capped = RadarMatch.schedule([early, better, beyond], radius: 105)
+        precondition(capped.count == 1 && capped[0].confirmationRadius == 105)
+        let stable = [-0.03, 0, 0.03].map { candidate(110, $0, 83, other) }
+        let group = RadarMatch.schedule([early] + stable, radius: 150)
+        precondition(group.count == 1 && group[0].agreements == 3 && group[0].result.colors == five)
+        precondition(group[0].result.confidence == 80, "Agreement must never inflate confidence")
+        let isolated = RadarMatch.schedule([early, candidate(110, .pi, 83, other)], radius: 150)
+        precondition(isolated.first?.result.colors == four)
+        let split = RadarMatch.schedule([early, candidate(115, .pi, 90, result)], radius: 150)
+        precondition(split.count == 2 && split.allSatisfy { $0.agreements == 1 })
+        precondition(RadarMatch.schedule([], radius: 150).isEmpty)
+        print("PASS fixed 20% window, stable over isolated, no chaining, radius cap, distinct Space stops and timing")
+    }
+
     @MainActor static func main() async {
         setbuf(stdout, nil) // Preserve test output even if a subsequent assertion traps.
         func scored(_ last: Int) -> HoverReading? {
@@ -85,16 +115,13 @@ struct HoverDetectorTests {
         func scan(_ image: CGImage, _ sensitivity: Int = 1, at cursor: CGPoint? = nil) -> HoverReading? {
             matches(image, sensitivity, at: cursor ?? left).first?.result
         }
-        let ceramic = RGB(r: 122, g: 155, b: 180)
-        func shaded(_ pigment: RGB) -> BandColor? {
-            ColorBandDetector.estimate(strip: Array(repeating: pigment, count: 8),
-                                       body: ceramic, normalizedWidth: 22)?.color
-        }
-        precondition(shaded(RGB(r: 185, g: 174, b: 50)) == .yellow)
-        precondition(shaded(RGB(r: 182, g: 102, b: 43)) == .orange)
-        precondition(shaded(RGB(r: 170, g: 130, b: 46)) == .gold)
-        precondition(shaded(ceramic) == nil)
-        print("PASS shaded yellow, orange and gold separation")
+        let shadedBands: [BandColor] = [.yellow, .violet, .orange, .gold]
+        let dim = fixture(shadedBands, ink: [.yellow: [185,174,50,255], .orange: [182,102,43,255],
+                                              .gold: [170,130,46,255]])
+        let dimResult = scan(dim)
+        precondition(dimResult?.colors == shadedBands, "Shaded inks: \(String(describing: dimResult?.colors))")
+        precondition(scan(fixture(four, ink: [.violet: [135,171,198,255]])) == nil)
+        print("PASS full hover scan distinguishes shaded yellow, orange, gold and missing paint")
 
         let horizontal = fixture(four)
         for level in 0...2 {
@@ -116,6 +143,19 @@ struct HoverDetectorTests {
         let hits = matches(horizontal, at: left)
         precondition(hits.count == 1 && hits[0].result.colors == four, "Duplicate angular probes")
         let hit = hits[0]
+        precondition(hit.result.measuredBands == 4 && hit.agreements >= 3, "Expected 2D consensus")
+        let native = HoverDetector.matches(image: horizontal, cursor: CGPoint(x: 14, y: 70), sensitivity: 1,
+                                           radius: 125, threshold: 60, pixelScale: 2)
+        precondition(native.count == 1 && native[0].result.colors == four && native[0].result.measuredBands == 4)
+        precondition(abs(native[0].distance - 112) < 2 && native[0].confirmationRadius <= 125)
+        let washed = fixture(four, washedCenter: true)
+        let manual = ColorBandDetector.detect(image: washed, pixelStart: CGPoint(x: 50, y: 140),
+                                              pixelEnd: CGPoint(x: 230, y: 140))
+        let recovered = scan(washed)
+        precondition(recovered?.colors == four && recovered?.colors == manual.bands.map(\.color))
+        precondition(recovered?.measuredBands == 4)
+        print("PASS manual and hover 2D measurements, neighboring-ray consensus, obscured stripe and Retina geometry")
+        testLookAhead(hit.result)
         var sweep = RadarSweep(start: 1)
         let spin = 2 * Double.pi
         precondition(sweep.angle(at: 1.1, spin: spin) > sweep.angle(at: 1, spin: spin))
@@ -133,14 +173,15 @@ struct HoverDetectorTests {
         precondition(matches(horizontal, at: left, radius: 150).isEmpty, "Outside search radius")
         precondition(matches(horizontal, at: left, threshold: 100).isEmpty, "Configurable threshold")
         let arrival = hit.arrival(speed: 30)
-        precondition(arrival >= hit.length / 30 && arrival <= hit.length / 30 + 0.025)
+        precondition(hit.confirmationRadius == 250)
+        precondition(abs(arrival - (250.0 / 30 + 0.025)) < 0.0001)
         let display = CGRect(x: -1280, y: -80, width: 1280, height: 800)
         for x: CGFloat in [-1279, -640, -1] {
             for y: CGFloat in [-79, 320, 719] {
                 let p = CGPoint(x: x, y: y)
                 for degrees in stride(from: 0, to: 360, by: 15) {
-                    let sample = RadarMatch(result: hit.result, angle: Double(degrees) * .pi / 180,
-                                            length: 224, halfWidth: 27, rank: 1)
+                    let axis = RadarAxis(angle: Double(degrees) * .pi / 180, length: 224, halfWidth: 27, offset: .zero)
+                    let sample = RadarMatch(result: hit.result, axis: axis, rank: 1)
                     let frame = sample.placement(at: p, size: CGSize(width: 300, height: 160), in: display)!
                     precondition(display.contains(frame))
                     precondition(!sample.protectedArea(at: p).insetBy(dx: 1, dy: 1).intersects(frame))
@@ -156,9 +197,12 @@ struct HoverDetectorTests {
         }
         let displaced = CGPoint(x: 28, y: 155)
         precondition(matches(horizontal, at: displaced).isEmpty, "Unassisted tip must miss this fixture")
+        let started = ProcessInfo.processInfo.systemUptime
         let corrected = HoverDetector.matches(image: horizontal, cursor: displaced,
             sensitivity: 1, radius: 250, threshold: 60, jitter: 15)
         precondition(corrected.count == 1 && corrected[0].result.colors == four, "Recover 15 px offset")
+        let milliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1_000
+        print("Hover benchmark: \(Int(milliseconds.rounded())) ms for 250 px radius, 15 px jitter, balanced")
         let aligned = corrected[0]
         precondition(aligned.offset.y < -9 && aligned.distance <= 250)
         let correctedEnd = CGPoint(x: displaced.x + aligned.offset.x + cos(aligned.angle) * aligned.length,

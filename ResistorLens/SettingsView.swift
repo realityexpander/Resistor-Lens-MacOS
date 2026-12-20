@@ -320,7 +320,7 @@ struct SettingsView: View {
                     radarControl("Radius growth", $settings.radarSpeed, 5...120, "px/s")
                     radarControl("Visible sweep", $settings.radarRPM, 15...180, "rpm")
                     radarControl("Start point jitter", $settings.radarJitter, 0...15, "px")
-                    Text("Point at either end of the resistor. The cursor pauses on a match. Press Space to continue or move the mouse to scan from a new point. Jitter checks nearby starting points without moving the cursor. Set it to 0 for exact placement. The visible sweep speed only affects animation. Press Esc to stop.")
+                    Text("Point at either end of the resistor. Radar checks up to 20% farther for a reading that agrees across nearby scan lines, within the maximum radius. Press Space to continue or move the mouse to scan from a new point. Jitter checks nearby starting points without moving the cursor. Set it to 0 for exact placement. The visible sweep speed only affects animation. Press Esc to stop.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

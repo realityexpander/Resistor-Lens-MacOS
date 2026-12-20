@@ -16,7 +16,7 @@ struct BandRegion {
     }
 }
 
-/// Second pass for manual scans. The line detector supplies the stripe count,
+/// Shared second pass for manual and radar scans. The line detector supplies the stripe count,
 /// approximate positions, and the fallback decision for each individual band.
 struct ManualBandRegions {
     private struct Seed {

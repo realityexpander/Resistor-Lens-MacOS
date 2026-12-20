@@ -57,6 +57,11 @@ enum ManualTests {
         ]
         let adjusted = ResultState(detection: DetectionResult(bands: samples, note: ""), speechSettings: settings)
         check(adjusted.activeDirection == .backward && adjusted.reading?.ohms == 1_200)
+        let hover = HoverReading(bands: samples)
+        check(hover?.adjustments == 1 && hover?.reading == adjusted.reading && hover?.colors == adjusted.displayColors)
+        check(hover?.confidence == 64 && HoverReading(bands: samples, threshold: 64) == nil)
+        check(HoverReading(bands: Array(samples.reversed()))?.colors == adjusted.displayColors)
+        if failures == 0 { print("PASS hover uses manual role correction, direction and strict measured confidence") }
         check(adjusted.reading?.tolerancePercent == 5 && adjusted.reading(in: .forward)?.ohms == 8_200)
         check(adjusted.displayColors == [.brown, .red, .red, .gold])
         check(adjusted.currentColors == [.gold, .red, .red, .gold])

@@ -43,51 +43,7 @@ extension ColorReading {
     }
 }
 
-struct BandEntry {
-    // Keep the detector's classification, including its surface analysis,
-    // separate from the editable color. RGB alone can misclassify metals.
-    let detectedColor: BandColor
-    var color: BandColor
-    let confidencePercent: Int?
-    var manuallyEdited = false
-    let sample: RGB?
-    var fraction: ClosedRange<Double>?
-    let comparison: BandComparison?
-    let region: BandRegion?
-
-    init(_ estimate: BandEstimate?) {
-        detectedColor = estimate?.color ?? .unknown
-        color = detectedColor
-        confidencePercent = estimate?.confidencePercent
-        sample = estimate?.sample
-        fraction = estimate?.fraction
-        comparison = estimate?.comparison
-        region = estimate?.region
-    }
-
-    // The detector's sample already contains the measured interior pixels.
-    // Re-rank that measurement against the legal pigments for this position.
-    // Only the direction-specific copy is modified, never the captured entry.
-    private(set) var adjustmentDistance: Double?
-
-    func fitted(for role: BandRole) -> BandEntry {
-        guard !manuallyEdited, let sample, color != .unknown, color != .none else { return self }
-        let allowed = role.allowedColors
-        if allowed.contains(color) && !(role == .digit(1) && color == .black) { return self }
-        var best = Double.infinity
-        var fitted = self
-        for option in allowed where option != .unknown && option != .none {
-            if role == .digit(1) && option == .black { continue }
-            let distance = ColorBandDetector.distance(sample, to: option)
-            if distance < best {
-                best = distance
-                fitted.color = option
-                fitted.adjustmentDistance = distance
-            }
-        }
-        return fitted
-    }
-
+extension BandEntry {
     var confidenceLabel: String {
         if manuallyEdited { return "Manual override" }
         guard let confidencePercent else { return "Not detected" }
@@ -100,35 +56,6 @@ struct BandEntry {
 
     func sampledReading(role: BandRole) -> ColorReading? {
         sample.map { ColorReading($0, color: detectedColor, role: role) }
-    }
-}
-
-/// Evaluate each direction independently. A gold tolerance stripe in one
-/// interpretation may be a digit in the other.
-struct ManualReading {
-    let bands: [BandEntry]
-    let reading: ResistorReading?
-    let adjustments: [Double]
-
-    init(_ entries: ArraySlice<BandEntry>, direction: ReadingDirection) {
-        let count = entries.count
-        bands = (0..<count).map { position in
-            let index = direction.index(position, count: count)
-            return entries[entries.startIndex + index].fitted(for: .at(position, total: count))
-        }
-        reading = ResistorDecoder.decode(bands.map(\.color))
-        adjustments = bands.compactMap(\.adjustmentDistance)
-    }
-}
-
-enum ReadingDirection {
-    case forward, backward
-
-    var label: String { self == .forward ? "1 → 2" : "2 → 1" }
-
-    // The mapping works in either direction. Samples always stay in endpoint order.
-    func index(_ index: Int, count: Int) -> Int {
-        self == .forward ? index : count - 1 - index
     }
 }
 
@@ -379,8 +306,8 @@ final class ResultState: ObservableObject {
         Array(entries.prefix(bandCount).map(\.color))
     }
 
-    func interpretation(_ direction: ReadingDirection) -> ManualReading {
-        ManualReading(entries.prefix(bandCount), direction: direction)
+    func interpretation(_ direction: ReadingDirection) -> BandInterpretation {
+        BandInterpretation(entries.prefix(bandCount), direction: direction)
     }
 
     func colors(in direction: ReadingDirection) -> [BandColor] {
@@ -401,30 +328,7 @@ final class ResultState: ObservableObject {
         // A partial entry can temporarily make only the opposite code legal.
         // Keep the physical order fixed until the menu sequence finishes.
         if let menu = bandMenu { return menu.direction }
-        let forward = interpretation(.forward)
-        let backward = interpretation(.backward)
-        if (forward.reading == nil) != (backward.reading == nil) {
-            return forward.reading != nil ? .forward : .backward
-        }
-        if let chosenDirection { return chosenDirection }
-        if forward.reading != nil {
-            // Prefer intact readings, then fewer changes, then a closer
-            // color match. Preserve the original gap tie-breaker.
-            let a = forward.adjustments, b = backward.adjustments
-            if a.count != b.count { return a.count < b.count ? .forward : .backward }
-            let delta = a.reduce(0, +) - b.reduce(0, +)
-            if abs(delta) > 0.001 { return delta < 0 ? .forward : .backward }
-            func gap(_ direction: ReadingDirection) -> Double {
-                let tolerance = bandCount == 4 ? 3 : 4
-                let a = direction.index(tolerance - 1, count: bandCount)
-                let b = direction.index(tolerance, count: bandCount)
-                guard let left = entries[min(a, b)].fraction,
-                      let right = entries[max(a, b)].fraction else { return 0 }
-                return right.lowerBound - left.upperBound
-            }
-            if gap(.backward) > gap(.forward) + 0.04 { return .backward }
-        }
-        return .forward
+        return BandInterpretation.preferredDirection(entries.prefix(bandCount), selected: chosenDirection)
     }
 
     var displayColors: [BandColor] { colors(in: activeDirection) }
@@ -581,7 +485,7 @@ struct ResultView: View {
                     Spacer()
                     Text("©2026 Chris Athanas")
                         .font(.caption)
-                    Text("v22 – Screen-image estimate")
+                    Text("v23 – Screen-image estimate")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(action: showSettings) {

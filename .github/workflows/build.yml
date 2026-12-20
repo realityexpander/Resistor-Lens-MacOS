@@ -18,18 +18,18 @@ jobs:
           app="$RUNNER_TEMP/products/Resistor Radar.app"
           lipo "$app/Contents/MacOS/Resistor Radar" -verify_arch arm64 x86_64
           test -s "$app/Contents/Resources/ResistorLens.icns"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "22"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "23"
           codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v22.zip"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/ResistorRadar-v23.zip"
       - name: Compare annotated camera photos with v20
         run: bash Tests/compare_photos.sh
       - name: Test decoding, magnifier, hover detection and confidence
         run: bash Tests/run_all.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: staging-only-v22
+          name: staging-only-v23
           retention-days: 1
-          path: ResistorRadar-v22.zip
+          path: ResistorRadar-v23.zip
           if-no-files-found: error
   sign:
     needs: build
@@ -39,9 +39,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: staging-only-v22
+          name: staging-only-v23
       - name: Unpack tested app
-        run: ditto -x -k ResistorRadar-v22.zip "$RUNNER_TEMP/products"
+        run: ditto -x -k ResistorRadar-v23.zip "$RUNNER_TEMP/products"
       - name: Sign with Developer ID
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
@@ -115,7 +115,7 @@ jobs:
             xcrun stapler staple "$app" && break
           done
           xcrun stapler validate "$app"
-          zip=ResistorRadar-v22-signed.zip
+          zip=ResistorRadar-v23-signed.zip
           ditto -c -k --keepParent "$app" "$zip"
           ditto -x -k "$zip" "$RUNNER_TEMP/check"
           copy="$RUNNER_TEMP/check/Resistor Radar.app"
@@ -124,6 +124,6 @@ jobs:
           spctl --assess --type execute --verbose=2 "$copy"
       - uses: actions/upload-artifact@v4
         with:
-          name: ResistorRadar-macOS-v22-signed
-          path: ResistorRadar-v22-signed.zip
+          name: ResistorRadar-macOS-v23-signed
+          path: ResistorRadar-v23-signed.zip
           if-no-files-found: error

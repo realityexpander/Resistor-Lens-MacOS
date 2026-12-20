@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-/// One still image per request. Hover captures a small region in display points.
+/// One still image per request. Hover keeps native pixels inside a small region.
 /// No screenshots are written to disk or transmitted.
 enum ScreenCapture {
     enum CaptureError: LocalizedError {
@@ -48,8 +48,9 @@ enum ScreenCapture {
             // Convert global, y-up AppKit coordinates to the display's top-left origin.
             config.sourceRect = CGRect(x: region.minX - screen.frame.minX, y: screen.frame.maxY - region.maxY,
                                        width: region.width, height: region.height)
-            config.width = Int(region.width)
-            config.height = Int(region.height)
+            // Preserve fine stripes on Retina displays, just as in manual capture.
+            config.width = Int((region.width * screen.backingScaleFactor).rounded())
+            config.height = Int((region.height * screen.backingScaleFactor).rounded())
         } else {
             config.width = Int(screen.frame.width * screen.backingScaleFactor)
             config.height = Int(screen.frame.height * screen.backingScaleFactor)

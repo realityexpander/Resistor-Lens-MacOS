@@ -17,6 +17,111 @@ struct DetectionResult {
     let note: String
 }
 
+struct BandEntry {
+    // Keep the detector's classification, including its surface analysis,
+    // separate from the editable color. RGB alone can misclassify metals.
+    let detectedColor: BandColor
+    var color: BandColor
+    let confidencePercent: Int?
+    var manuallyEdited = false
+    let sample: RGB?
+    var fraction: ClosedRange<Double>?
+    let comparison: BandComparison?
+    let region: BandRegion?
+
+    init(_ estimate: BandEstimate?) {
+        detectedColor = estimate?.color ?? .unknown
+        color = detectedColor
+        confidencePercent = estimate?.confidencePercent
+        sample = estimate?.sample
+        fraction = estimate?.fraction
+        comparison = estimate?.comparison
+        region = estimate?.region
+    }
+
+    // The detector's sample already contains the measured interior pixels.
+    // Re-rank that measurement against the legal pigments for this position.
+    // Only the direction-specific copy is modified, never the captured entry.
+    private(set) var adjustmentDistance: Double?
+
+    func fitted(for role: BandRole) -> BandEntry {
+        guard !manuallyEdited, let sample, color != .unknown, color != .none else { return self }
+        let allowed = role.allowedColors
+        if allowed.contains(color) && !(role == .digit(1) && color == .black) { return self }
+        var best = Double.infinity
+        var fitted = self
+        for option in allowed where option != .unknown && option != .none {
+            if role == .digit(1) && option == .black { continue }
+            let distance = ColorBandDetector.distance(sample, to: option)
+            if distance < best {
+                best = distance
+                fitted.color = option
+                fitted.adjustmentDistance = distance
+            }
+        }
+        return fitted
+    }
+}
+
+/// Evaluate each direction independently. A gold tolerance stripe in one
+/// interpretation may be a digit in the other.
+struct BandInterpretation {
+    let bands: [BandEntry]
+    let reading: ResistorReading?
+    let adjustments: [Double]
+
+    init(_ entries: ArraySlice<BandEntry>, direction: ReadingDirection) {
+        let count = entries.count
+        bands = (0..<count).map { position in
+            let index = direction.index(position, count: count)
+            return entries[entries.startIndex + index].fitted(for: .at(position, total: count))
+        }
+        reading = ResistorDecoder.decode(bands.map(\.color))
+        adjustments = bands.compactMap(\.adjustmentDistance)
+    }
+
+    /// Both modes choose the same order from the same captured bands.
+    static func preferredDirection(_ entries: ArraySlice<BandEntry>,
+                                   selected: ReadingDirection? = nil) -> ReadingDirection {
+        let bandCount = entries.count
+        let forward = BandInterpretation(entries, direction: .forward)
+        let backward = BandInterpretation(entries, direction: .backward)
+        if (forward.reading == nil) != (backward.reading == nil) {
+            return forward.reading != nil ? .forward : .backward
+        }
+        if let selected { return selected }
+        if forward.reading != nil {
+            // Prefer intact readings, then fewer changes, then a closer
+            // color match. Preserve the original gap tie-breaker.
+            let a = forward.adjustments, b = backward.adjustments
+            if a.count != b.count { return a.count < b.count ? .forward : .backward }
+            let delta = a.reduce(0, +) - b.reduce(0, +)
+            if abs(delta) > 0.001 { return delta < 0 ? .forward : .backward }
+            func gap(_ direction: ReadingDirection) -> Double {
+                let tolerance = bandCount == 4 ? 3 : 4
+                let a = direction.index(tolerance - 1, count: bandCount)
+                let b = direction.index(tolerance, count: bandCount)
+                guard let left = entries[entries.startIndex + min(a, b)].fraction,
+                      let right = entries[entries.startIndex + max(a, b)].fraction else { return 0 }
+                return right.lowerBound - left.upperBound
+            }
+            if gap(.backward) > gap(.forward) + 0.04 { return .backward }
+        }
+        return .forward
+    }
+}
+
+enum ReadingDirection {
+    case forward, backward
+
+    var label: String { self == .forward ? "1 → 2" : "2 → 1" }
+
+    // The mapping works in either direction. Samples always stay in endpoint order.
+    func index(_ index: Int, count: Int) -> Int {
+        self == .forward ? index : count - 1 - index
+    }
+}
+
 struct RGB: Equatable {
     var hex: String {
         String(format: "#%02X%02X%02X", Int(r.rounded()), Int(g.rounded()), Int(b.rounded()))
@@ -97,8 +202,8 @@ struct ImagePixels {
     }
 }
 
-/// Manual scans compare painted stripes across parallel rows. Hover keeps
-/// its own localization and shares the same unmodified reference swatches.
+/// Manual and hover scans share the full pixel-to-band pipeline. Only the
+/// source of the endpoints differs (dragged line vs. a candidate radar axis).
 enum ColorBandDetector {
     static func detect(image: CGImage,
                        screenFrame: CGRect,
@@ -454,29 +559,6 @@ enum ColorBandDetector {
             .sorted { $0.1 < $1.1 }
         guard let best = matches.first else { return (.unknown, 100, 100) }
         return (best.0, best.1, matches.dropFirst().first?.1 ?? best.1)
-    }
-
-    /// Hover localization supplies a contiguous pigment strip and its nearby body color.
-    /// Use the same Lab references and score calculation as the manual detector.
-    static func estimate(strip: [RGB], body: RGB, normalizedWidth: Int) -> BandEstimate? {
-        let mean = RGB.average(strip)
-        let contrast = mean.lab.distance(to: body.lab)
-        guard contrast >= 15 else { return nil }
-        // On a shaded cylindrical body, yellow and orange can be darker
-        // than the gold swatch. Lift brightness only for those warm hues.
-        // Preserve the original measured contrast for the quality score.
-        var gain = 1.0
-        if mean.r > 156, mean.r - mean.b > 102, mean.g > mean.b {
-            let hue = (mean.g - mean.b) / (mean.r - mean.b)
-            if (0.795...1.0).contains(hue) || (mean.r > 165 && (0.315...0.535).contains(hue)) {
-                gain = min(1.32, max(1, 242 / mean.r))
-            }
-        }
-        let adjusted = strip.map { RGB(r: min(255, $0.r * gain),
-                                       g: min(255, $0.g * gain),
-                                       b: min(255, $0.b * gain)) }
-        let match = classify(region: adjusted, contrast: contrast, size: normalizedWidth)
-        return BandEstimate(color: match.color, confidencePercent: match.confidence, sample: mean)
     }
 
     static func classify(region: [RGB], contrast: Double,

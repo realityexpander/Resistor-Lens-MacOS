@@ -11,8 +11,13 @@ private struct HoverCard: View {
             Text(result.reading.fullDescription)
                 .font(.system(size: 20, weight: .bold, design: .rounded))
                 .monospacedDigit()
-            Text(String(format: "%.1f%% confidence", result.confidence))
-                .font(.headline).foregroundStyle(.yellow)
+            HStack(spacing: 8) {
+                Text(String(format: "%.1f%% confidence", result.confidence))
+                    .font(.headline).foregroundStyle(.yellow)
+                if result.adjustments > 0 {
+                    Text("Auto-adjusted").font(.caption.bold())
+                }
+            }
             HStack(spacing: 4) {
                 ForEach(result.colors.indices, id: \.self) { index in
                     VStack(spacing: 3) {
@@ -309,7 +314,7 @@ final class HoverController: NSObject {
     func continueScanning() {
         guard eligible, let hold = sweep.hold, NSEvent.mouseLocation == hold.point else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        // Keep the remaining matches in arrival order and exclude time spent reading.
+        // Resume at the completed look-ahead radius, excluding time spent reading.
         start = now - hold.hit.arrival(speed: speed)
         clearReading(at: now)
     }
@@ -390,16 +395,16 @@ final class HoverController: NSObject {
             .integral.intersection(screen.frame)
         let cursor = CGPoint(x: point.x - region.minX, y: region.maxY - point.y)
         let version = generation
-        let searchSpeed = speed
         currentTask = Task { [weak self] in
             defer { if self?.generation == version { self?.currentTask = nil } }
             do {
                 let image = try await ScreenCapture.image(of: screen, region: region)
                 try Task.checkCancellation()
+                let scale = Double(image.width) / Double(region.width)
                 let worker = Task.detached(priority: .userInitiated) {
+                    // The detector returns one stop per component in confirmation order.
                     HoverDetector.matches(image: image, cursor: cursor, sensitivity: sensitivity,
-                                          radius: radius, threshold: threshold, jitter: jitter)
-                        .sorted { $0.arrival(speed: searchSpeed) < $1.arrival(speed: searchSpeed) }
+                                          radius: radius, threshold: threshold, jitter: jitter, pixelScale: scale)
                 }
                 let matches = await withTaskCancellationHandler { await worker.value }
                     onCancel: { worker.cancel() }
