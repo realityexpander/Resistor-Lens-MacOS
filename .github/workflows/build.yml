@@ -64,6 +64,10 @@ jobs:
           rm -f "$cert"
           unset BUILD_CERTIFICATE_BASE64 P12_PASSWORD
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc" >/dev/null
+          APPLE_TEAM_ID=$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "APPLE_TEAM_ID must be a ten-character team ID"; exit 1; }
+          security find-identity -p codesigning "$kc" | grep -q 'Developer ID Application:' || { echo "Missing Developer ID Application certificate"; exit 1; }
+          security find-identity -v -p codesigning "$kc" | grep -q 'Developer ID Application:' || { echo "Developer ID certificate is present but not trusted or expired"; exit 1; }
           identity=$(security find-identity -v -p codesigning "$kc" | awk -v team="$APPLE_TEAM_ID" 'index($0,"Developer ID Application:") && index($0,"(" team ")") {print $2}')
           [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "Expected one valid Developer ID Application identity matching APPLE_TEAM_ID"; exit 1; }
           codesign --force --options runtime --timestamp --keychain "$kc" --sign "$identity" "$app"
@@ -81,6 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           : "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          APPLE_TEAM_ID=$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
           result="$RUNNER_TEMP/notary.json"
           xcrun notarytool submit "$RUNNER_TEMP/submit.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json > "$result"
           status=$(plutil -extract status raw "$result")
